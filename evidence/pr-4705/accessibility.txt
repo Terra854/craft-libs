@@ -1,0 +1,4 @@
+initial=false: name=Scroll All Windows; role=CHECK_BOX; before=Some(Same(false)); after_hover=Some(Same(false)); bound=false
+after click: name=Scroll All Windows; role=CHECK_BOX; state=Some(Same(true)); bound=true
+initial=true: name=Scroll All Windows; role=CHECK_BOX; before=Some(Same(true)); after_hover=Some(Same(true)); bound=true
+after click: name=Scroll All Windows; role=CHECK_BOX; state=Some(Same(false)); bound=false

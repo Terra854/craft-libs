@@ -209,3 +209,9 @@ adapting code from [PiJellyPin's MaterialCraft](https://github.com/PiJellyPin/Ma
 `NOTICE` for the original attribution. This extraction retains vangel76's subsequent evaluator and GPU work.
 The format reference and tests are from the same TextureCraft source. The tests' numerical rule tables document
 their provenance in their headers.
+
+## Original review evidence
+
+| File | Author | Source | License |
+|---|---|---|---|
+| `evidence/pr-4705/*.png` and `hover_fixture.rs` | craft-libs contributors (original synthetic renders and fixture) | This repository at `f5ea160a4bac44190cc70fdedc7acc6eb43e88ad`; exact fixture and regeneration steps in `evidence/pr-4705/README.md` | MIT OR Apache-2.0 |
