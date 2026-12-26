@@ -8271,6 +8271,8 @@ impl RaisedOver {
 
     /// A pass of the main window that sends the focused one `command`.
     fn main_pass(&self, command: Option<ViewportCommand>) {
+        // The fake window system gives every child the place of a command to one. The raised window keeps its own.
+        self.windows.child_info(square(0.0, 300.0));
         self.windows.frame(vec![], vec![], |ui| {
             ui.ctx().show_viewport_deferred(self.focused, self.builder.clone(), |_, _| {});
             ui.ctx().show_viewport_immediate(self.raised, ViewportBuilder::default(), |_, _| {});
