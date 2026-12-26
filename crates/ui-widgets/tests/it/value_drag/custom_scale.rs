@@ -235,6 +235,30 @@ fn reversed_slider_fill_stays_inside_the_actual_groove() {
 }
 
 #[trial]
+fn singleton_slider_reversal_keeps_the_only_value_at_its_empty_fill_endpoint() {
+    for scale in [SliderScale::Linear, CUSTOM] {
+        for reversed in [false, true] {
+            let mut rig = Rig::with_direction(scale, 42.0..=42.0, None, reversed);
+            rig.set(42.0);
+            let endpoint = if reversed { 1.0 } else { 0.0 };
+            assert!((rig.thumb().center().x - rig.at(endpoint).x).abs() < 0.001, "the only value sits at the minimum's edge");
+            let tracks = rig
+                .fixture
+                .frame_shapes()
+                .into_iter()
+                .filter(|shape| {
+                    let egui::Shape::Rect(shape) = shape else { return false };
+                    shape.fill.a() > 0 && shape.rect.height() < FIELD.height() / 4.0 && shape.rect.width() > 0.01 && FIELD.contains_rect(shape.rect)
+                })
+                .count();
+            assert_eq!(tracks, 1, "only the unfilled groove has positive width, reversed={reversed}");
+            rig.click(0.5);
+            assert_eq!(*rig.value.borrow(), 42.0, "pointer edits cannot change the only model value");
+        }
+    }
+}
+
+#[trial]
 fn reversed_gamma_round_trips_through_the_thumb_and_pointer() {
     let scale = SliderScale::Table(&[(0.01, 0.0), (1.0, 0.5), (9.99, 1.0)]);
     let mut rig = Rig::with_direction(scale, 0.01..=9.99, None, true);

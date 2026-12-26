@@ -790,7 +790,7 @@ impl Scale {
     /// Where `value` lies along the track, 0 at the start edge and 1 at the end edge.
     pub fn position(&self, value: f64) -> f64 {
         if self.span() <= 0.0 {
-            return 0.0;
+            return if self.reversed { 1.0 } else { 0.0 };
         }
         let linear = ((value - self.min) / self.span()).clamp(0.0, 1.0);
         let position = match self.kind {
