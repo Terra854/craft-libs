@@ -1241,6 +1241,10 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
   a shortcut recorder records that chord. Before, it ran the command of the bare key. Fields and document editors still
   type the layout's characters with it. A symbol the layout types with AltGr is still the symbol's own key, for the
   shortcut recorder too, while nothing binds the Ctrl+Alt chord.
+- On every platform, a window whose dialog or popup is shown in a window of its own now treats the focus leaving that
+  dialog or popup window as its own loss of focus, and lets go of the keys held at that moment. This applies when the
+  focus goes neither to the owning window nor to another such window of it, for example to another application. Before,
+  the owning window was not told.
 
 ### craft-ui-contract: floating palettes stay shown on Windows while their window shows a dialog
 
