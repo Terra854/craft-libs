@@ -4,6 +4,22 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-ui-contract: a web page's screen reader hears which popup a control opens
+
+- The web build's accessibility elements carry `aria-haspopup` with the kind of popup (menu, listbox, tree, grid or
+  dialog). They also carry the required, busy, invalid and current states, which the native accessibility tree already
+  had.
+- A read-only component offers Expand and Collapse only where they do something. Its own node, its focus stops and its
+  clicked parts offered them and ignored them. Collection rows, submenu rows and parts that open a popup keep them.
+- `SubNode::expands_by_click` makes Expand and Collapse on a part with no Tab stop a click on that part. A
+  component whose app opens and closes the part says in `Component::part_expanded` whether it is open, so a late request
+  doesn't undo the app's change. Apps change nothing.
+
+### craft-ui-widgets: a link that wraps reports its popup's open state on every row
+
+- Every row of a `Link` in a sentence says whether its popup is open, and Expand and Collapse work on each. Only the
+  first row did. A read-only link offers neither.
+
 ### craft-behavior, craft-draw: a negative W or H mirrors a turned transform box in place
 
 - A negative W or H set on a box turned by more than a quarter turn mirrors it where it stands. `BoxState::with_parts`
