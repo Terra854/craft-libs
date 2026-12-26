@@ -688,6 +688,8 @@ pub(crate) struct Scale {
     kind: SliderScale,
     /// The decimals typed values keep, where the control knows them ([`Scale::places`]).
     typed: Option<usize>,
+    /// The decimals a value is rounded to before the host gets it, where the control knows them.
+    committed: Option<usize>,
     /// The decimals the host keeps of a value, where the control knows them.
     stored: Option<usize>,
 }
@@ -744,12 +746,13 @@ impl Scale {
         };
         debug_assert!(fits, "a slider's {kind:?} scale does not fit {min}..={max}");
         let step = step.filter(|step| step.is_finite() && *step > 0.0);
-        Scale { min, max, step, kind: if fits { kind } else { SliderScale::Linear }, typed: None, stored: None }
+        Scale { min, max, step, kind: if fits { kind } else { SliderScale::Linear }, typed: None, committed: None, stored: None }
     }
 
-    /// The scale of values that keep `typed` decimals when typed and `stored` decimals in the host.
-    pub fn places(self, typed: Option<usize>, stored: Option<usize>) -> Self {
-        Scale { typed, stored, ..self }
+    /// The scale of values that keep `typed` decimals when typed, and that are rounded to `committed` decimals and then,
+    /// in the host, to `stored` ones.
+    pub fn places(self, typed: Option<usize>, committed: Option<usize>, stored: Option<usize>) -> Self {
+        Scale { typed, committed, stored, ..self }
     }
 
     pub fn span(&self) -> f64 {
@@ -881,26 +884,31 @@ impl Scale {
         let up = next > from;
         let toward = |at: f64, by: f64| if up { (at + by).ceil() } else { (at - by).floor() };
         // The host holds the rounded value to the range: from an end off its decimals, a stop can round to one past it.
-        let stays = |stop: f64| self.stored.is_some_and(|places| round_to(self.min + step * stop, places).clamp(self.min, self.max) == from);
+        let kept = |value: f64, places: Option<usize>| places.map_or(value, |places| round_to(value, places));
+        let rounds = self.committed.is_some() || self.stored.is_some();
+        let stays = |stop: f64| rounds && kept(kept(self.min + step * stop, self.committed), self.stored).clamp(self.min, self.max) == from;
         let steps = ((next - from).abs() / step).round();
         let mut first = if on_stop { toward(at.round(), 1.0) } else { toward(at, 0.0) };
         if on_stop && (steps < 1.0 || !stays(first)) {
             return None;
         }
         if stays(first) {
-            // The values the host rounds to `from` reach half a last decimal from it. A stop right there can come out on
-            // either side of the end.
-            let half = self.stored.map_or(0.0, |places| 0.5 * 10f64.powi(-i32::try_from(places).unwrap_or(i32::MAX)));
-            let end = toward(at, half / step);
-            let before = if up { end - 1.0 } else { end + 1.0 };
-            let ahead = if up { before > first } else { before < first };
-            first = if ahead && !stays(before) {
-                before
-            } else if stays(end) {
-                toward(end, 1.0)
-            } else {
-                end
-            };
+            // Rounding keeps the order of the stops, so those that give `from` come first and all others after them.
+            // Doubling the distance finds one of the others, or passes the end of the range; halving finds the first.
+            let past_end = ((self.span() / step).ceil() as u64).saturating_add(1);
+            let (mut same, mut other) = (0_u64, 1_u64);
+            while other < past_end && stays(toward(first, other as f64)) {
+                (same, other) = (other, other.saturating_mul(2));
+            }
+            while other - same > 1 {
+                let middle = same + (other - same) / 2;
+                if stays(toward(first, middle as f64)) {
+                    same = middle;
+                } else {
+                    other = middle;
+                }
+            }
+            first = toward(first, other as f64);
         }
         let more = steps.max(1.0) - 1.0;
         Some(self.min + step * toward(first, more))

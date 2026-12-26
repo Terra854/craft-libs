@@ -211,6 +211,10 @@ pub struct Slider<'a> {
     /// stop from the f32 rounding of that stop.
     #[prop(vis = "pub(crate)")]
     typed_decimals: Option<usize>,
+    /// The decimals the control around the slider rounds a value to before the host rounds it to `stored_decimals`. A
+    /// key or a wheel notch goes past a stop that the two together round to the value.
+    #[prop(vis = "pub(crate)")]
+    committed_decimals: Option<usize>,
     /// The decimals the host keeps of a value: a key or a wheel notch goes past a stop that they round to the value.
     #[prop(vis = "pub(crate)")]
     stored_decimals: Option<usize>,
@@ -323,6 +327,7 @@ impl<'a> Slider<'a> {
             thumb_tooltip: None,
             text_decimals: None,
             typed_decimals: None,
+            committed_decimals: None,
             stored_decimals: None,
             track_face: None,
             trim: None,
@@ -406,7 +411,7 @@ impl<'a> Slider<'a> {
     }
 
     fn track_scale(&self) -> Scale {
-        Scale::new(&self.range, self.step, self.scale).places(self.typed_decimals, self.stored_decimals)
+        Scale::new(&self.range, self.step, self.scale).places(self.typed_decimals, self.committed_decimals, self.stored_decimals)
     }
 
     fn key_value(&self, from: Option<f64>, scale: &Scale, movement: NavMove, mods: MoveMods, mac: bool) -> Option<f64> {
