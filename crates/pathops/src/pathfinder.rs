@@ -80,7 +80,9 @@ pub enum PathfinderOp {
 pub struct Region {
     /// Face outline (outer contour plus holes, consistently oriented).
     pub path: PathData,
-    /// Indices of the input shapes covering this face, ascending.
+    /// Indices of the input shapes covering this face, the shape in front last. They are ascending,
+    /// except that those of a face from [`regions_woven`] can be in another order, as its
+    /// [`WovenSplit`] says.
     pub sources: Vec<usize>,
 }
 
