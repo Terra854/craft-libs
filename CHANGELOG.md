@@ -272,6 +272,13 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - In a browser on a Mac, a key held with Cmd still acts at each repeat: the browser reports no release of a key while Cmd
   is held, so a repeat looks like a second press.
 
+### craft-pathops: the gap search holds one list of the crossings near a loose end
+
+- The gap searches (`find_gaps`, `try_find_gaps`, `find_gaps_with_report`, Live Paint and Shape Builder) no longer list
+  the crossings of two paths before measuring them, which took 32 more bytes for each crossing. They measure a place
+  where an open path meets the end of a gap once, however many other places it is compared with. The results do not
+  change.
+
 ### craft-ui-contract: a held Enter or Space flips a toggle, a disclosure or a popup once
 
 - Enter or Space held on something that flips acts at the press and leaves out the auto-repeats, which flipped it back
