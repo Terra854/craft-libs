@@ -26,6 +26,9 @@ mod tiles;
 pub mod transport;
 mod zlib_tile;
 
+/// Inert, bounded source effect records (no native mapping or execution).
+pub mod effects;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Read;
@@ -465,6 +468,8 @@ pub struct Layer {
     pub effects: usize,
     hierarchy: usize,
     mask: usize,
+    // Keep the original pointer-list position for optional effect inventory.
+    effect_source: usize,
 }
 
 impl PartialEq for Layer {
@@ -500,6 +505,7 @@ impl PartialEq for Layer {
             hierarchy,
             mask,
             source_record: _,
+            effect_source: _,
         } = self;
         *width == other.width
             && *height == other.height
@@ -914,11 +920,11 @@ impl<'a> Xcf<'a> {
         }
         let (source_channels, indexed) = layer.source_layout(self.image.base_type)?;
         let head = self.hierarchy_head(layer.hierarchy, source_channels)?;
-        let px = self.decode_hierarchy(&head, source_channels, indexed, std::slice::from_ref(&layer.source_record), budget, keep_going)?;
-        if (px.width, px.height) != (layer.width, layer.height) {
+        if (head.width, head.height) != (layer.width, layer.height) {
             let (name, lw, lh) = (&layer.name, layer.width, layer.height);
-            return Err(invalid(format!("layer '{name}' pixels are {}x{} where {lw}x{lh} were declared", px.width, px.height)));
+            return Err(invalid(format!("layer '{name}' pixels are {}x{} where {lw}x{lh} were declared", head.width, head.height)));
         }
+        let px = self.decode_hierarchy(&head, source_channels, indexed, std::slice::from_ref(&layer.source_record), budget, keep_going)?;
         Ok(Some(px))
     }
 
@@ -962,12 +968,12 @@ impl<'a> Xcf<'a> {
         }
         let record = self.channel_record(ptr, owner, keep_going)?;
         let dimensions = record.dimensions;
-        self.with_channel(record, |hierarchy, span| {
+        self.with_channel(record, owner, |hierarchy, spans| {
             let head = self.hierarchy_head(hierarchy, 1)?;
             if (head.width, head.height) != dimensions {
                 return Err(invalid("channel hierarchy dimensions do not match the record"));
             }
-            self.decode_hierarchy(&head, 1, false, std::slice::from_ref(&span), budget, keep_going)
+            self.decode_hierarchy(&head, 1, false, spans, budget, keep_going)
         })
     }
 
@@ -1095,9 +1101,12 @@ fn layer(mut c: Cursor<'_>, image: &Image, meta_budget: &mut usize) -> Result<La
     let lprops = props(&mut c)?;
     let hierarchy = c.ptr()?;
     let mask = c.ptr()?;
+    let effect_source = c.pos;
     let mut effects = 0usize;
     if image.version >= 20 {
-        while c.ptr()? != 0 {
+        // Counting does not dereference these pointers. Leave their full wire
+        // width available for the caller's optional effect inventory.
+        while c.wire_ptr()? != 0 {
             effects += 1;
             if effects > 1024 {
                 return Err(invalid("too many layer effects"));
@@ -1144,6 +1153,7 @@ fn layer(mut c: Cursor<'_>, image: &Image, meta_budget: &mut usize) -> Result<La
         effects,
         hierarchy,
         mask,
+        effect_source,
     };
     // PROP_FLOAT_OPACITY wins over PROP_OPACITY whatever their order in the file.
     let mut float_opacity = None;

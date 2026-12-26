@@ -3,6 +3,9 @@
 //! but share the source framing checks, which can reject previously accepted input.
 use crate::{Channel, Error, Precision, Result, TILE, Xcf, invalid, props, tiles};
 
+mod effect_masks;
+pub use effect_masks::{EffectMaskError, EffectMaskHeader};
+
 #[cfg(test)]
 mod tests;
 
@@ -202,14 +205,14 @@ impl SourceTile<'_> {
     }
 }
 
-pub(super) struct VisitTarget {
-    pub(super) pointer: usize,
-    pub(super) channels: usize,
-    pub(super) indexed: bool,
-    pub(super) dimensions: Option<(u32, u32)>,
-    pub(super) coverage: bool,
-    pub(super) transfer_is_assumed: bool,
-    pub(super) excluded_source: Option<std::ops::Range<usize>>,
+struct VisitTarget<'a> {
+    pointer: usize,
+    channels: usize,
+    indexed: bool,
+    dimensions: Option<(u32, u32)>,
+    coverage: bool,
+    transfer_is_assumed: bool,
+    excluded_source: &'a [std::ops::Range<usize>],
 }
 
 pub(super) struct HierarchyHead {
@@ -295,7 +298,7 @@ impl<'a> Xcf<'a> {
                 dimensions: Some((layer.width, layer.height)),
                 coverage: false,
                 transfer_is_assumed: layer.floating_selection,
-                excluded_source: Some(layer.source_record.clone()),
+                excluded_source: std::slice::from_ref(&layer.source_record),
             },
             options,
             budget,
@@ -357,7 +360,7 @@ impl<'a> Xcf<'a> {
             None => self.channel_record(ptr, None, keep_going)?,
         };
         let dimensions = record.dimensions;
-        self.with_channel(record, |pointer, span| {
+        self.with_channel(record, owner, |pointer, excluded_source| {
             self.visit_hierarchy(
                 VisitTarget {
                     pointer,
@@ -366,7 +369,7 @@ impl<'a> Xcf<'a> {
                     dimensions: Some(dimensions),
                     coverage: true,
                     transfer_is_assumed: true,
-                    excluded_source: Some(span),
+                    excluded_source,
                 },
                 options,
                 budget,
@@ -404,7 +407,11 @@ impl<'a> Xcf<'a> {
         }
         let pointer = cursor.ptr()?;
         self.channel_effects_tail(&mut cursor, pointer, keep_going, None)?;
-        Ok(ChannelRecord { name, selection, pointer, span: ptr..cursor.pos, dimensions })
+        let span = ptr..cursor.pos;
+        if owner.is_some_and(|layer| overlaps(&span, &layer.source_record)) {
+            return Err(invalid("mask channel overlaps its owner record"));
+        }
+        Ok(ChannelRecord { name, selection, pointer, span, dimensions })
     }
 
     /// Reserve only the returned name. On failure, nested successful visits
@@ -412,11 +419,16 @@ impl<'a> Xcf<'a> {
     pub(super) fn with_channel<T>(
         &self,
         record: ChannelRecord<'_>,
-        read: impl FnOnce(usize, std::ops::Range<usize>) -> Result<T>,
+        owner: Option<&crate::Layer>,
+        read: impl FnOnce(usize, &[std::ops::Range<usize>]) -> Result<T>,
     ) -> Result<(Channel, T)> {
         let name = String::from_utf8_lossy(record.name).into_owned();
         self.meta_budget.set(self.meta_budget.get().checked_sub(name.len()).ok_or_else(|| invalid("channel metadata exceeds the budget"))?);
-        match read(record.pointer, record.span) {
+        let result = match owner {
+            Some(layer) => read(record.pointer, &[record.span, layer.source_record.clone()]),
+            None => read(record.pointer, std::slice::from_ref(&record.span)),
+        };
+        match result {
             Ok(value) => Ok((Channel { name, selection: record.selection }, value)),
             Err(error) => {
                 self.meta_budget.set(self.meta_budget.get().saturating_add(name.len()));
@@ -438,6 +450,13 @@ impl<'a> Xcf<'a> {
             return Err(invalid("mask hierarchy does not match the owner"));
         }
         self.validate_first_level(&head)?;
+        let level = head.level..crate::tile_framing::level_end(head.level, if self.c.wide { 8 } else { 4 }, 0)?;
+        if overlaps(&head.header, &owner.source_record) || overlaps(&level, &owner.source_record) {
+            return Err(invalid("mask framing overlaps its owner record"));
+        }
+        if overlaps(&level, &record.span) {
+            return Err(invalid("mask level overlaps its channel"));
+        }
         Ok(record)
     }
 
@@ -598,6 +617,11 @@ impl<'a> Xcf<'a> {
         for span in excluded {
             frames.exclude_owner(span)?;
         }
+        let raw_size = |index: usize| {
+            let x = (index % across) as u32 * TILE;
+            let y = (index / across) as u32 * TILE;
+            (head.width - x).min(TILE) as usize * (head.height - y).min(TILE) as usize * head.bpp
+        };
         for dummy in &head.unused {
             if overlaps(dummy, &image_header)
                 || overlaps(dummy, &level)
@@ -606,34 +630,26 @@ impl<'a> Xcf<'a> {
             {
                 continue;
             }
-            frames.bound_dummy(dummy.clone(), |index| {
-                if self.image.compression != crate::Compression::None {
-                    return None;
+            frames.bound_dummy(dummy.clone(), |index| (self.image.compression == crate::Compression::None).then(|| raw_size(index)));
+        }
+        // A tile may start before a protected record but need bytes inside it.
+        // Check all bounded raw extents before a visitor can publish a prefix.
+        if !excluded.is_empty() && self.image.compression == crate::Compression::None {
+            for (index, frame) in frames.ranges().enumerate() {
+                if !keep_going() {
+                    return Err(Error::Cancelled);
                 }
-                let x = (index % across) as u32 * TILE;
-                let y = (index / across) as u32 * TILE;
-                Some((head.width - x).min(TILE) as usize * (head.height - y).min(TILE) as usize * head.bpp)
-            });
+                if frame.len() < raw_size(index) {
+                    return Err(invalid("raw tile exceeds its bounded source range"));
+                }
+            }
         }
         Ok(Some(frames))
     }
 
     fn visit_hierarchy(
         &self,
-        mut target: VisitTarget,
-        options: SampleOptions,
-        budget: &mut usize,
-        keep_going: &dyn Fn() -> bool,
-        visit: impl FnMut(SourceTile<'_>) -> Result<()>,
-    ) -> Result<SourceDrawable> {
-        let owner = target.excluded_source.take();
-        self.visit_hierarchy_excluding(target, owner.as_slice(), options, budget, keep_going, visit)
-    }
-
-    pub(super) fn visit_hierarchy_excluding(
-        &self,
-        target: VisitTarget,
-        excluded: &[std::ops::Range<usize>],
+        target: VisitTarget<'_>,
         options: SampleOptions,
         budget: &mut usize,
         keep_going: &dyn Fn() -> bool,
@@ -644,9 +660,6 @@ impl<'a> Xcf<'a> {
         }
         let order = self.source_order(options)?;
         let VisitTarget { pointer, channels, indexed, dimensions, coverage, transfer_is_assumed, excluded_source } = target;
-        if excluded_source.is_some() {
-            return Err(invalid("pass all source exclusions together"));
-        }
         let head = self.hierarchy_head(pointer, channels)?;
         if dimensions.is_some_and(|size| size != (head.width, head.height)) {
             return Err(invalid("drawable dimensions do not match their hierarchy"));
@@ -662,7 +675,7 @@ impl<'a> Xcf<'a> {
             return Err(invalid("drawable exceeds the source pixel limit"));
         }
         *budget = budget.checked_sub(bytes).ok_or_else(|| invalid("the layers exceed the source pixel limit"))?;
-        let frames = self.hierarchy_tiles(&head, true, excluded, keep_going)?;
+        let frames = self.hierarchy_tiles(&head, true, excluded_source, keep_going)?;
         let mut ranges = frames.as_ref().map(|tiles| tiles.ranges());
         let drawable = SourceDrawable {
             width: head.width,

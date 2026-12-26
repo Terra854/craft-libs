@@ -581,3 +581,46 @@ historical record. The generic record, path and metadata APIs are independent
 of the deferred text grammar. The reader no longer infers transfer from a
 drawable's role, a selection marker or a floating target. Consumers must
 distinguish the image transfer from the semantics of coverage samples.
+
+## Effect envelope evidence and admission limits
+
+The public XCF description's Effect structure (since XCF 20), Effect properties
+and `PROP_FILTER_ARGUMENT` sections document the envelope fields, properties
+44 and 45, argument type numbers and GeglColor payload/null forms. Those
+references do not establish every interpretation exposed by this stage.
+
+The following evidence remains missing from the retained repository record:
+
+- Property 46 being a clip flag in `effects/envelope.rs`. The previous head
+  interpreted it as a boolean; no public format reference or original-file
+  observation record establishing that meaning was identified. This follow-up
+  preserves property 46 as an ordered opaque property. The reader returns
+  `None` for `StoredEffect::clip` even when the payload resembles a boolean.
+- The GimpConfig colour tuple shape previously used by `effects/config.rs` to
+  distinguish binary sample/profile bytes from text. The prior comment referred to an
+  archived producer but did not identify its file, hash, maker or observation
+  record. The synthetic tuple test cannot independently establish this shape.
+  Tuple-position role inference is now withheld: quoted values follow the same
+  generic decoding in every list, preserving `Config.raw` and all decoded
+  octets. Valid UTF-8 without NUL is a `String`; other values remain `Bytes`.
+- The historical pinned-GIMP-mask validation claim in the PR description.
+  No corresponding retained file identity, licence, hash or run receipt was
+  established; that claim is withdrawn rather than presented as reproducible
+  validation.
+
+The earlier precision/text/transfer evidence limits above also apply to this
+cumulative stage. No historical firsthand provenance is inferred from a test
+passing, an older clean-room assertion or a dependency licence declaration.
+
+The crabz2 package's MIT licence and copyright notice have been checked and
+retained as documented above. That check does not establish whether its author
+derived any implementation from libbzip2. No such derivation audit was performed
+in this follow-up, and no absence-of-derivation claim is made. Maintainer
+admission of this pinned decoder remains a separate decision.
+
+
+The version 18+ path-table terminator is reserved for metadata when its
+eight zero bytes also match the beginning of a referenced uncompressed
+tile. The sample fixture uses original bytes for a transparent RGBA
+tile immediately after a separate terminator and checks that pointing
+the tile at the terminator is rejected.

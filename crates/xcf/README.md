@@ -71,6 +71,56 @@ Optional scans return an ordered prefix with explicit stop diagnostics. Share
 their `records::Budget` across scans to enforce cumulative source-work and
 retained-storage limits. A partial result must not be treated as a complete list.
 
+## Inert effect envelopes
+
+See the [effect mask evidence](clean-room/effect-mask-evidence.md) for the
+source bounds and limits on interpreting coverage.
+
+`effects::Reader` reads ordered owner-associated effect pointers and envelopes.
+Unknown properties/arguments retain source bytes; no operation is executed,
+linked resource opened or profile interpreted. `effects::Budget` separately
+bounds nonrefundable decode work and retained storage. Auxiliary effect-mask
+access validates its header and exposes single-component source tile samples
+within caller budgets; the role/transfer provenance limits still apply.
+
+Property 46 and the GimpConfig colour-tuple interpretation lack the permitted
+source evidence requested in review. Property 46 therefore stays opaque in
+`unknown_properties`. `StoredEffect::clip` is `None` because the reader has
+no evidence to determine whether clipping is on or off. Configuration strings no longer gain binary roles based on
+tuple positions: their raw syntax and decoded octets remain available through
+the generic representation. The existing synthetic tests are not independent
+conformance proof. See [PROVENANCE.md](PROVENANCE.md) before treating
+these interpretations as established format facts.
+
+## Uncompressed tile-boundary ambiguity
+
+A version 18+ path table ends with a zero pointer. If an uncompressed
+tile starts at that word, the reader reserves the word for the path
+table and rejects the overlapping tile. The bytes alone cannot tell
+whether a writer omitted the terminator and started a transparent
+tile with an all-zero word. An all-zero tile immediately after a
+separate terminator decodes normally.
+
+For a nonfinal uncompressed tile, the reader prefers its computed sample extent
+when that extent ends exactly at the next primary tile pointer. An unused mip
+pointer into those samples does not override that extent, including when the
+header-shaped bytes reach the next primary pointer. Both pixel APIs apply this
+same acceptance policy.
+
+A shortened tile followed by an unused level header can have the same bytes
+as a complete tile with a header-shaped suffix. The [published XCF format
+description](https://developer.gimp.org/core/standards/xcf/#pixel-data-levels-of-detail-hierarchy)
+defines contiguous primary tiles and gives unused mip levels no role in
+decoding pixel data. The reader therefore uses the primary extent in this
+ambiguous case. A gap before the next primary tile receives no exception.
+
+Each pixel read excludes its own hierarchy and level framing. Layer reads
+also exclude the current layer record. Channel and mask reads exclude their
+current channel record, and mask reads also exclude the owning layer record.
+This is a local boundary check: bytes in unrelated drawable records can
+still be returned if they fall within a declared tile extent. Successful
+decoding cannot establish how an ambiguous file was originally written.
+
 ## Tile framing
 
 The tile range checks derive from the [published XCF format specification](https://developer.gimp.org/core/standards/xcf/),
@@ -116,3 +166,15 @@ These are caller-configurable bounds, in addition to the structural limits above
 
 See each limit type for accounting details. Cancellation, source-work and
 retained-storage accounting are separate from the caller's pixel budget.
+
+### Effect envelope defaults and fixed caps
+
+| API / limit | Default or cap |
+| --- | --- |
+| `effects::Budget` | 32 MiB retained storage, 128 MiB nonrefundable decode work |
+| Effect pointer list | 1024 effects per drawable |
+| Envelope properties | 4096 entries, each payload at most 64 MiB |
+| Configuration lists | 1 MiB input, 8192 nodes, nesting depth 32 |
+
+The effect reader is inert source delivery. Successful checks of synthetic
+inputs do not settle the missing effect/colour/text provenance listed above.
