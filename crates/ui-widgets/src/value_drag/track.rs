@@ -880,7 +880,8 @@ impl Scale {
         }
         let up = next > from;
         let toward = |at: f64, by: f64| if up { (at + by).ceil() } else { (at - by).floor() };
-        let stays = |stop: f64| self.stored.is_some_and(|places| round_to(self.min + step * stop, places) == from);
+        // The host holds the rounded value to the range: from an end off its decimals, a stop can round to one past it.
+        let stays = |stop: f64| self.stored.is_some_and(|places| round_to(self.min + step * stop, places).clamp(self.min, self.max) == from);
         let steps = ((next - from).abs() / step).round();
         let mut first = if on_stop { toward(at.round(), 1.0) } else { toward(at, 0.0) };
         if on_stop && (steps < 1.0 || !stays(first)) {

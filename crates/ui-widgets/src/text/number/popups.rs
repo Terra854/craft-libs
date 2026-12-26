@@ -218,7 +218,7 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
             }
             // A restoring slider's value is rounded to the commit decimals, which count the shown unit too.
             let offsets = if let OffsetPrecision::Stored(decimals) = self.offset_precision { decimals } else { None };
-            let committed = places.filter(|_| restores && self.lengths.is_none() && self.scale == 1.0);
+            let committed = places.filter(|_| restores && self.scale == 1.0);
             if let Some(decimals) = offsets.into_iter().chain(committed).min() {
                 slider = slider.stored_decimals(decimals);
             }
