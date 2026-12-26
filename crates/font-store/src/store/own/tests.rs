@@ -574,7 +574,7 @@ fn an_install_compares_the_files_of_the_folder_it_holds() {
         }));
         assert_eq!(refusal(f.store.install_own_family(APP, &[&regular])), OwnFontError::InTheWay(folder), "damaged: {damaged}");
         assert_eq!(std::fs::read(moved.join(&name)).unwrap(), before);
-        assert_eq!(entries(&elsewhere), [name.clone()]);
+        assert_eq!(entries(&elsewhere), std::slice::from_ref(&name));
         assert_eq!(std::fs::read(elsewhere.join(&name)).unwrap(), regular);
     }
 }
