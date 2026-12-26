@@ -4,6 +4,14 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-markdown, craft-flow, craft-html, craft-odf: a quoted list item keeps its further paragraphs
+
+- Markdown import: a further paragraph of a list item in a block quote, and a quote in a list item, were joined to the
+  last item before them with a line break, so one after a sublist became text of the sublist. Each is now an unnumbered
+  paragraph of its own item in the Quote style.
+- `craft_flow::continues_list` also gives the level of a `Kind::Quote` paragraph whose `item` is set, so the list goes on
+  after it. Markdown, HTML and OpenDocument export write it as a quote inside its item. No call changes.
+
 ### craft-png, craft-gif, craft-zip: an output that failed gets no more writes
 
 - `craft_png::write_8bit` and `write_16bit`, `craft_gif::write::AnimationWriter` and `craft_zip::Writer::to_writer` make no
