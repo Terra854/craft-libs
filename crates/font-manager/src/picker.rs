@@ -1118,6 +1118,17 @@ fn watch_gesture(cx: &mut Cx<'_, FontPicker<'_>>, origin: (Option<String>, Optio
     }
 }
 
+/// [`watch_gesture`] after a replay applied `last`, or committed the open run with `last` as `None`: the gesture turns
+/// over the family that leaves. After a host row it waits for the host's answer, which the next pass records.
+fn watch_picked(cx: &mut Cx<'_, FontPicker<'_>>, current_host: Option<&String>, all: &[Stop], last: Option<(usize, Option<WheelPhase>)>) {
+    let host_row = last.is_some_and(|(at, _)| matches!(all.get(at), Some(Stop::Host(_))));
+    if !host_row && cx.memory::<Typing>().wheel_running && !cx.in_wheel_run() {
+        deferred_origin(cx, current_host, all, last);
+        // The committed run's family clears the host row too.
+        cx.memory::<Typing>().steps_origin_family = true;
+    }
+}
+
 /// Takes the field's wheel share while the list is open, where it steps nothing, to hear whether its gesture goes on: a
 /// gesture that ends under the open list leaves nothing to discard, and the first share after it can be a `Move`.
 fn follow_unused_wheel(cx: &mut Cx<'_, FontPicker<'_>>) {
@@ -1565,6 +1576,8 @@ impl<'a> FontPicker<'a> {
         // past on the way to a host row (or the other way round) is neither written nor reported. `last` holds that
         // stop, with the wheel phase when the wheel reached it (a run's start is kept).
         let mut last: Option<(usize, Option<WheelPhase>)> = None;
+        // The stop the last wheel end applied, `None` when it committed the open run's proposal.
+        let mut ended = None;
         let mut wheel_replays_alone = false;
         let mut start = current;
         // A lone input (this pass's) replays as it comes: a new gesture's start commits a run that is still open.
@@ -1651,6 +1664,7 @@ impl<'a> FontPicker<'a> {
                 let applied = self.apply_stop(cx, all, start, pending);
                 let committed = applied || open;
                 touched |= applied;
+                ended = pending.filter(|_| applied);
                 start = current;
                 cx.wheel_run(WheelPhase::End, None);
                 if committed && !inputs.as_slice().is_empty() {
@@ -1675,7 +1689,11 @@ impl<'a> FontPicker<'a> {
             }
             wheel_replays_alone |= replay_alone;
         }
-        self.apply_stop(cx, all, start, last) || touched
+        let applied = self.apply_stop(cx, all, start, last);
+        if applied || touched {
+            watch_picked(cx, self.current_host.as_ref(), all, if applied { last } else { ended });
+        }
+        applied || touched
     }
 
     /// The families in the list's narrowed order (the bound filters and the host's sets apply) without the Recent

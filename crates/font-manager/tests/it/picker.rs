@@ -1111,6 +1111,36 @@ fn a_host_family_change_discards_the_deferred_wheel_notch_after_an_arrow() {
     assert_eq!(seen.borrow().picks, [(all[1].clone(), None)], "only the arrow picks a family");
 }
 
+/// An arrow steps in the pass that turns the first half of a notch. The other half steps on from the arrow's family, but
+/// not from a family the host replaced it with.
+#[trial]
+fn a_host_family_change_after_an_arrow_discards_the_rest_of_the_gesture() {
+    let all = listed(&three_faces(), &FontFilters::default(), &[]);
+    let arrow = |pressed| Event::Key { key: Key::ArrowDown, physical_key: Some(Key::ArrowDown), pressed, repeat: false, modifiers: Modifiers::NONE };
+    for (replaced, idle) in [(false, 0), (false, 2), (true, 0), (true, 2)] {
+        let case = format!("replaced: {replaced}, {idle} idle frames");
+        let (mut fx, seen) = rig(three_faces(), vec![]);
+        seen.borrow_mut().family = all[0].clone();
+        aim_at_field(&mut fx);
+        fx.frame(vec![arrow(true), wheel_lines(-0.5)]);
+        assert_eq!(seen.borrow().family, all[1], "the arrow steps, half a notch does not ({case})");
+        if replaced {
+            seen.borrow_mut().family = all[0].clone();
+        }
+        fx.idle(idle);
+        fx.frame(vec![arrow(false), wheel_lines(-0.5)]);
+        fx.advance(GESTURE_GAP * 2.0).idle(3);
+        let mut picks = vec![(all[1].clone(), None)];
+        if replaced {
+            assert_eq!(seen.borrow().family, all[0], "the host's family stays ({case})");
+        } else {
+            assert_eq!(seen.borrow().family, all[2], "the halves make one notch ({case})");
+            picks.push((all[2].clone(), None));
+        }
+        assert_eq!(seen.borrow().picks, picks, "each edit picks once ({case})");
+    }
+}
+
 #[trial]
 fn a_script_filter_keeps_only_the_families_whose_face_covers_the_script() {
     let catalog = three_faces();
