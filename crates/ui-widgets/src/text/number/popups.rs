@@ -11,6 +11,7 @@ use crate::list::{List, ListRow};
 use crate::pickers::hover_preview;
 use crate::runtime::env::Label;
 use crate::runtime::overlay::CloseReason;
+use crate::value_drag::track::Committed;
 use crate::value_drag::{Slider, SliderScale};
 use craft_behavior::overlay::{Align, MinWidth, Side};
 use craft_behavior::{CancelReason, DisplayOrder, EditEvent, EditEvents, GesturePhase, ItemSource, Mixed, Selection};
@@ -248,10 +249,10 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
             if let Some(decimals) = self.typed_places().filter(|_| self.lengths.is_none() && self.scale == 1.0) {
                 slider = slider.typed_decimals(decimals);
             }
-            // A restoring slider's value is rounded to the commit decimals, which count the shown unit too, and then to
-            // the ones the host keeps.
-            if let Some(decimals) = places.filter(|_| restores && self.scale == 1.0) {
-                slider = slider.committed_decimals(decimals);
+            // A restoring slider's value is rounded to the commit decimals of the shown unit and held to the field's range,
+            // and then rounded to the decimals the host keeps.
+            if let Some(places) = places.filter(|_| restores) {
+                slider = slider.committed(Committed { places, scale, low: rule.low, high: rule.high });
             }
             if let OffsetPrecision::Stored(Some(decimals)) = self.offset_precision {
                 slider = slider.stored_decimals(decimals);

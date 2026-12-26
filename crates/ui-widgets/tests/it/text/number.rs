@@ -1183,6 +1183,41 @@ fn a_key_on_a_restoring_popup_slider_goes_past_a_stop_the_commit_decimals_round_
     }
 }
 
+/// The commit decimals count the unit the field shows: Right from 0 pt by 0.3 in passes the stop that whole inches round
+/// back to 0 and gives one inch, 72 pt. A popup slider with a wider range than its field goes past a stop that the field
+/// holds back to its own start: Right from 0.22 passes 0.23 and gives 0.3.
+#[trial]
+fn a_key_on_a_restoring_popup_slider_goes_by_what_the_field_keeps() {
+    use craft_ui::contract::{Bind, Role};
+    use craft_ui::runtime::env::LengthUnits;
+    use craft_ui::testing::Fixture;
+    use craft_ui::testing::focus::AccessActionKind;
+    for (length, start, expected) in [(true, 0.0, 72.0), (false, 0.22, 0.3)] {
+        let value = std::rc::Rc::new(Cell::new(Some(start)));
+        let held = std::rc::Rc::clone(&value);
+        let mut fixture = Fixture::new(move |ui| {
+            let mut now = held.get();
+            let field = NumberField::new("Offset", Bind::bound(&mut now)).popup_slider_escape(PopupSliderEscape::Restore);
+            let field = if length {
+                let field = field.lengths(LengthUnits::new(UnitKind::Points, UnitKind::Inches, 72.0)).step(0.3).commit_decimals(0);
+                field.range(0.0..=144.0).popup_slider(0.0..=144.0)
+            } else {
+                field.step(0.01).commit_decimals(1).range(0.22..=1.0).popup_slider(0.0..=1.0)
+            };
+            field.show(ui);
+            held.set(now);
+        });
+        fixture.settle();
+        let chevron = *fixture.by_role(Role::BUTTON).first().expect("the chevron");
+        fixture.click(&chevron).settle();
+        let slider = *fixture.by_role(Role::SLIDER).first().expect("the click opened the slider");
+        fixture.access(AccessActionKind::Focus, &slider).settle();
+        fixture.key(Key::ArrowRight, Modifiers::NONE).settle();
+        let stepped = value.get().expect("a number");
+        assert!((stepped - expected).abs() < 1e-9, "Right from {start}: {stepped}, expected {expected}");
+    }
+}
+
 /// With `PopupSliderEscape::Restore`, Escape pressed while a drag on the slider's track is still held cancels the
 /// whole edit too: the slider takes the key for its drag, and the field still puts back the value from before the
 /// slider opened and closes it.

@@ -688,10 +688,27 @@ pub(crate) struct Scale {
     kind: SliderScale,
     /// The decimals typed values keep, where the control knows them ([`Scale::places`]).
     typed: Option<usize>,
-    /// The decimals a value is rounded to before the host gets it, where the control knows them.
-    committed: Option<usize>,
+    /// How a value is rounded before the host gets it, where the control knows it.
+    committed: Option<Committed>,
     /// The decimals the host keeps of a value, where the control knows them.
     stored: Option<usize>,
+}
+
+/// How a number field around a slider rounds the slider's value: to `places` decimals of the unit it shows, `scale` of
+/// which make one of the slider's, and into its own range from `low` to `high` in the shown unit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Committed {
+    pub places: usize,
+    pub scale: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+impl Committed {
+    /// The slider's `value` as the field gives it to the host.
+    fn landed(&self, value: f64) -> f64 {
+        round_to(value * self.scale, self.places).max(self.low).min(self.high) / self.scale
+    }
 }
 
 /// Whether a table is usable: at least two finite pairs, ascending in both value and position.
@@ -749,9 +766,9 @@ impl Scale {
         Scale { min, max, step, kind: if fits { kind } else { SliderScale::Linear }, typed: None, committed: None, stored: None }
     }
 
-    /// The scale of values that keep `typed` decimals when typed, and that are rounded to `committed` decimals and then,
-    /// in the host, to `stored` ones.
-    pub fn places(self, typed: Option<usize>, committed: Option<usize>, stored: Option<usize>) -> Self {
+    /// The scale of values that keep `typed` decimals when typed, and that are rounded as `committed` says and then, in
+    /// the host, to `stored` decimals.
+    pub fn places(self, typed: Option<usize>, committed: Option<Committed>, stored: Option<usize>) -> Self {
         Scale { typed, committed, stored, ..self }
     }
 
@@ -884,9 +901,17 @@ impl Scale {
         let up = next > from;
         let toward = |at: f64, by: f64| if up { (at + by).ceil() } else { (at - by).floor() };
         // The host holds the rounded value to the range: from an end off its decimals, a stop can round to one past it.
-        let kept = |value: f64, places: Option<usize>| places.map_or(value, |places| round_to(value, places));
+        // A field around the slider holds it to its own range too, which can be narrower.
+        let kept = |stop: f64| {
+            let value = self.min + step * stop;
+            let value = self.committed.map_or(value, |committed| committed.landed(value));
+            self.stored.map_or(value, |places| round_to(value, places)).clamp(self.min, self.max)
+        };
         let rounds = self.committed.is_some() || self.stored.is_some();
-        let stays = |stop: f64| rounds && kept(kept(self.min + step * stop, self.committed), self.stored).clamp(self.min, self.max) == from;
+        // The way through another shown unit can lose the last bits.
+        let converts = self.committed.is_some_and(|committed| committed.scale != 1.0);
+        let lost = if converts { 4.0 * f64::EPSILON * from.abs() } else { 0.0 };
+        let stays = |stop: f64| rounds && (kept(stop) - from).abs() <= lost;
         let steps = ((next - from).abs() / step).round();
         let mut first = if on_stop { toward(at.round(), 1.0) } else { toward(at, 0.0) };
         if on_stop && (steps < 1.0 || !stays(first)) {
