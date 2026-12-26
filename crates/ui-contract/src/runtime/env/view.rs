@@ -50,6 +50,11 @@ impl<'a> EnvView<'a> {
         self.scoped.least
     }
 
+    /// Whether `id` is the collection item the scope shows, whose node the collection acts on.
+    pub(crate) fn is_item(&self, id: Id) -> bool {
+        self.scoped.item == Some(id)
+    }
+
     /// The facts the collection recorded for the item `id`.
     #[doc(hidden)]
     pub fn facts_of(&self, id: Id) -> Option<&ItemFacts> {
@@ -104,7 +109,8 @@ impl<'a> EnvView<'a> {
         self.scoped.surface
     }
 
-    /// The flow direction: layout order, arrow keys and roving.
+    /// The flow direction of the place the component is in: layout order, arrow keys and roving. A component that keeps
+    /// its own axis left to right (`Props::ltr_axis`) reads its own order from its `flow`.
     pub fn direction(&self) -> Direction {
         self.scoped.direction
     }

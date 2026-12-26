@@ -19,6 +19,8 @@ mod background;
 pub(crate) mod bar;
 #[cfg(test)]
 pub(crate) mod label_hit_area_tests;
+#[cfg(test)]
+pub(crate) mod label_selected_width_tests;
 pub(crate) mod overlay;
 pub(crate) mod properties;
 #[cfg(test)]
@@ -123,7 +125,7 @@ pub struct ArtboardRules {
 }
 
 impl ArtboardRules {
-    /// Photoshop's: "+" buttons, one board selected, a board moves by its name label.
+    /// Photoshop's: "+" buttons, a click selects one board, a board moves by its name label.
     pub const PHOTOSHOP: ArtboardRules = ArtboardRules {
         plus_buttons: true,
         multi_select: false,
