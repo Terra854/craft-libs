@@ -850,10 +850,13 @@ impl Scale {
 
     /// The value a result of [`Scale::steps`] from `from` stands for, on its stops and between `low` and `high`. A
     /// move from between two stops goes to the next stop in its direction first, however short it is, and then on by
-    /// the rest of its steps, as a number field's does ([`crate::text::NumberField`]).
+    /// the rest of its steps, as a number field's does ([`crate::text::NumberField`]). A fine move from an f32 rounding of
+    /// a stop stays there: the stop itself can lie behind it.
     fn settled(&self, from: f64, next: f64, (low, high): (f64, f64)) -> f64 {
-        let stop = self.step.and_then(|step| self.stop_past(from, next, step)).filter(|_| (low..=high).contains(&from));
-        self.nearest(stop.unwrap_or(next), (low, high))
+        let Some(step) = self.step.filter(|_| (low..=high).contains(&from)) else { return self.nearest(next, (low, high)) };
+        let value = self.nearest(self.stop_past(from, next, step).unwrap_or(next), (low, high));
+        let behind = if next > from { value < from } else { value > from };
+        if behind { from } else { value }
     }
 
     /// The value nearest a result of [`Scale::steps`], on the stops and between `low` and `high`.
@@ -884,12 +887,19 @@ impl Scale {
             return None;
         }
         if stays(first) {
-            // The values the host rounds to `from` reach half a last decimal from it.
+            // The values the host rounds to `from` reach half a last decimal from it. A stop right there can come out on
+            // either side of the end.
             let half = self.stored.map_or(0.0, |places| 0.5 * 10f64.powi(-i32::try_from(places).unwrap_or(i32::MAX)));
-            first = toward(at, half / step);
-            if stays(first) {
-                first = toward(first, 1.0);
-            }
+            let end = toward(at, half / step);
+            let before = if up { end - 1.0 } else { end + 1.0 };
+            let ahead = if up { before > first } else { before < first };
+            first = if ahead && !stays(before) {
+                before
+            } else if stays(end) {
+                toward(end, 1.0)
+            } else {
+                end
+            };
         }
         let more = steps.max(1.0) - 1.0;
         Some(self.min + step * toward(first, more))

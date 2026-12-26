@@ -1105,6 +1105,41 @@ fn a_restoring_popup_slider_keeps_its_value_on_enter_or_outside_and_escape_puts_
     }
 }
 
+/// A restoring popup slider's value is rounded to the commit decimals, so a key goes past a stop that they round back to
+/// the value: Left from 0.2 by 0.06 passes 0.18 and gives 0.12, which one decimal keeps as 0.1. A stop right where the
+/// rounding changes counts: ten steps of 0.03 from 0.2 begin at 0.25 and end at 0.52.
+#[trial]
+fn a_key_on_a_restoring_popup_slider_goes_past_a_stop_the_commit_decimals_round_back() {
+    use craft_ui::contract::Role;
+    use craft_ui::testing::Fixture;
+    use craft_ui::testing::focus::AccessActionKind;
+    use egui::{Key, Modifiers};
+    for (low, step, key, modifiers, expected) in
+        [(0.0, 0.06, Key::ArrowLeft, Modifiers::NONE, 0.1), (0.04, 0.03, Key::ArrowRight, Modifiers::SHIFT, 0.5)]
+    {
+        let value = std::rc::Rc::new(std::cell::Cell::new(Some(0.2)));
+        let held = std::rc::Rc::clone(&value);
+        let mut fixture = Fixture::new(move |ui| {
+            let mut now = held.get();
+            NumberField::new("Offset", craft_ui::contract::Bind::bound(&mut now))
+                .range(low..=1.0)
+                .step(step)
+                .commit_decimals(1)
+                .popup_slider(low..=1.0)
+                .popup_slider_escape(PopupSliderEscape::Restore)
+                .show(ui);
+            held.set(now);
+        });
+        fixture.settle();
+        let chevron = *fixture.by_role(Role::BUTTON).first().expect("the chevron");
+        fixture.click(&chevron).settle();
+        let slider = *fixture.by_role(Role::SLIDER).first().expect("the click opened the slider");
+        fixture.access(AccessActionKind::Focus, &slider).settle();
+        fixture.key(key, modifiers).settle();
+        assert_eq!(value.get(), Some(expected), "{key:?} with {modifiers:?} from 0.2 by {step}");
+    }
+}
+
 /// With `PopupSliderEscape::Restore`, Escape pressed while a drag on the slider's track is still held cancels the
 /// whole edit too: the slider takes the key for its drag, and the field still puts back the value from before the
 /// slider opened and closes it.

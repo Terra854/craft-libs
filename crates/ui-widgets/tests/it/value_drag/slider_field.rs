@@ -114,6 +114,8 @@ fn a_slider_steps_from_between_two_stops_to_the_next_one() {
         (35.264, 180.0, Key::ArrowRight, Modifiers::SHIFT, 36.2),
         (35.299999, 180.0, Key::ArrowRight, Modifiers::NONE, 35.3),
         (f64::from(35.3_f32), 180.0, Key::ArrowRight, Modifiers::NONE, 35.4),
+        // The rounding is a little less than 35.3: a fine move down does not go up to it.
+        (f64::from(35.3_f32), 180.0, Key::ArrowLeft, Modifiers::ALT, f64::from(35.3_f32)),
         (35.3, 180.0, Key::ArrowRight, Modifiers::NONE, 35.4),
         (1.04, 1.04, Key::ArrowLeft, Modifiers::NONE, 1.0),
         (1.02, 1.04, Key::ArrowRight, Modifiers::NONE, 1.04),

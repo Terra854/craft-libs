@@ -216,7 +216,10 @@ impl<'a, V: NumberValue + 'static> NumberField<'a, V> {
             if let Some(decimals) = self.typed_places().filter(|_| self.lengths.is_none() && self.scale == 1.0) {
                 slider = slider.typed_decimals(decimals);
             }
-            if let OffsetPrecision::Stored(Some(decimals)) = self.offset_precision {
+            // A restoring slider's value is rounded to the commit decimals, which count the shown unit too.
+            let offsets = if let OffsetPrecision::Stored(decimals) = self.offset_precision { decimals } else { None };
+            let committed = places.filter(|_| restores && self.lengths.is_none() && self.scale == 1.0);
+            if let Some(decimals) = offsets.into_iter().chain(committed).min() {
                 slider = slider.stored_decimals(decimals);
             }
             let slider = match grid {

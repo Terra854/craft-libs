@@ -256,7 +256,8 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - Alt with an arrow key is a fine step on a horizontal `Slider` and `SliderField`, as it is on a vertical one. It did
   nothing there.
 - With `stored_offsets(Some(places))`, a key or a wheel notch on the slider of a `SliderField` or the popup slider of a
-  `NumberField` goes past the stops that those decimals round back to the value.
+  `NumberField` goes past the stops that those decimals round back to the value. The popup slider does so for the
+  `commit_decimals` too with `PopupSliderEscape::Restore`, which rounds its value to them.
 - A value typed next to a step, such as 35.299999 with a step of 0.1, goes to 35.3 on Up when the field commits that many
   decimals. It went to 35.4.
 - `Param::arrow_step` rounds a step that needs more decimals than the row stores: 0.15 on a row with one decimal moves by
