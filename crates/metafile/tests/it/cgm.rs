@@ -394,6 +394,26 @@ fn characters_widen_by_the_ratio_of_the_base_vector_to_the_up_vector() {
 }
 
 #[test]
+fn characters_widen_by_vectors_of_any_length() {
+    let real = |v: &[f64]| v.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>();
+    // VDC and real numbers of 64 bits.
+    let float64 = be(&[0, 12, 52]);
+    let descriptor = [el(1, 3, &be(&[1])), el(1, 5, &float64)];
+    let picture = [el(3, 2, &float64), el(2, 6, &real(&[0.0, 0.0, 1000.0, 500.0]))];
+    // Powers of two: the base vector's length, the up vector's, the expansion factor and the width.
+    for (base, up, expansion, width) in [(600, -476, -1074, 2), (600, -470, -1074, -4), (-500, 600, 1023, -77), (-1074, -1074, 0, 0)] {
+        // The smallest number is 2^-1074, which powi reaches in two steps.
+        let two = |e: i32| 2f64.powi(e / 2) * 2f64.powi(e - e / 2);
+        let text = el(4, 4, &[real(&[100.0, 200.0]), be(&[1]), s("A")].concat());
+        let body = [el(5, 16, &real(&[0.0, two(up), two(base), 0.0])), el(5, 12, &real(&[two(expansion)])), text];
+        let c = read(&cgm(&descriptor, &picture, &body));
+        assert_eq!(c.notes.damaged_elements, 0, "base 2^{base}, up 2^{up}");
+        let [Item::Text(t)] = &c.picture.items[..] else { panic!("one string: {:?}", c.picture.items) };
+        assert!((t.transform[0] / two(width) - 1.0).abs() < 1e-9, "base 2^{base}, up 2^{up}: {:?}", t.transform);
+    }
+}
+
+#[test]
 fn font_names_are_read_in_the_encoding_begin_metafile_gives() {
     // BEGIN METAFILE's string starts with ESC 2/5 2/15 4/9 for UTF-8 and 4/12 for UTF-16.
     let family = |id: &[u8], name: &[u8]| {

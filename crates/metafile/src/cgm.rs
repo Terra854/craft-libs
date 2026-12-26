@@ -1230,44 +1230,13 @@ impl Player {
             (2, 5) => st.edge_spec = Spec::from(p.e()?)?,
             (2, 6) => st.vdc_extent = Some(rect(st, p)?),
             (2, 7) => st.background = Some(p.cd(st, st.color)?),
-            (2, 17) => {
-                let kind = p.ix(st)?;
-                let repeat = p.size(st, st.line_spec)?;
-                let mut parts = Vec::new();
-                let mut whole = true;
-                while p.left() > 0 && parts.len() < MAX_DASHES {
-                    let Some(part) = p.i(st) else {
-                        whole = false;
-                        break;
-                    };
-                    parts.push(part as f64);
-                }
-                // A cut-short definition replaces the old one only when what it keeps makes a
-                // pattern.
-                let usable = parts.len() >= 2 && parts.iter().any(|v| *v != 0.0) && repeat > 0.0;
-                if (whole || usable) && (st.dashes.len() < MAX_LINE_TYPES || st.dashes.contains_key(&kind)) {
-                    Arc::make_mut(&mut st.dashes).insert(kind, Dashes { repeat, spec: st.line_spec, parts });
-                }
-                whole.then_some(())?;
-            }
+            (2, 17) => return define_line_type(st, p),
             (3, 1) => st.vdc_int = precision(p.i(st)?)?,
             (3, 2) => st.vdc_real = Real::from(p.e()?, p.i(st)?, p.i(st)?)?,
             (3, 5) => st.clip = Some(rect(st, p)?),
             (3, 6) => st.clip_on = p.e()? == 1,
             (3, 19) => st.mitre = p.r(st)?,
-            (3, 20) => {
-                let on = match p.e()? {
-                    0 => false,
-                    1 => true,
-                    _ => return None,
-                };
-                let color = if st.direct {
-                    TransparentCell::Direct(p.components(st, st.color)?, st.color)
-                } else {
-                    TransparentCell::Index(p.uint(st.color_index)? as u32)
-                };
-                st.transparent_cell = on.then_some(color);
-            }
+            (3, 20) => st.transparent_cell = transparent_cell(st, p)?,
             _ => {}
         }
         Some(())
@@ -1976,14 +1945,7 @@ impl Player {
         let len = |v: [f64; 2]| v[0].hypot(v[1]);
         let (base, up) = (map.dir(t.base), map.dir(t.up));
         let (bl, ul) = (len(base), len(up));
-        // The characters are as many times wider as the base vector is longer than the up vector,
-        // in VDC. Both are measured in shares of their largest component, so that no length is past
-        // the range of a number; a ratio past it can still give a width in it.
-        let most = [t.base, t.up].concat().iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        let share = |v: [f64; 2]| len([v[0] / most, v[1] / most]);
-        let (base_len, up_len) = (share(t.base), share(t.up));
-        let ratio = base_len / up_len;
-        let width = if ratio.is_finite() { ratio * t.expansion } else { t.expansion / up_len * base_len };
+        let width = char_width(t.base, t.up, t.expansion);
         if !(bl > 0.0 && ul > 0.0 && bl.is_finite() && ul.is_finite() && width.is_finite()) {
             self.damaged();
             return;
@@ -2280,6 +2242,43 @@ fn color_extent(st: &State, p: &mut Params) -> Option<([f64; 4], [f64; 4])> {
     Some((lo, hi))
 }
 
+/// Read a LINE AND EDGE TYPE DEFINITION into `st`. `None` when it is cut short.
+fn define_line_type(st: &mut State, p: &mut Params) -> Option<()> {
+    let kind = p.ix(st)?;
+    let repeat = p.size(st, st.line_spec)?;
+    let mut parts = Vec::new();
+    let mut whole = true;
+    while p.left() > 0 && parts.len() < MAX_DASHES {
+        let Some(part) = p.i(st) else {
+            whole = false;
+            break;
+        };
+        parts.push(part as f64);
+    }
+    // A cut-short definition replaces the old one only when what it keeps makes a pattern.
+    let usable = parts.len() >= 2 && parts.iter().any(|v| *v != 0.0) && repeat > 0.0;
+    if (whole || usable) && (st.dashes.len() < MAX_LINE_TYPES || st.dashes.contains_key(&kind)) {
+        Arc::make_mut(&mut st.dashes).insert(kind, Dashes { repeat, spec: st.line_spec, parts });
+    }
+    whole.then_some(())
+}
+
+/// The color a TRANSPARENT CELL COLOUR element makes clear, or `Some(None)` when it turns that off.
+/// `None` when its parameters are cut short or out of range.
+fn transparent_cell(st: &State, p: &mut Params) -> Option<Option<TransparentCell>> {
+    let on = match p.e()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let color = if st.direct {
+        TransparentCell::Direct(p.components(st, st.color)?, st.color)
+    } else {
+        TransparentCell::Index(p.uint(st.color_index)? as u32)
+    };
+    Some(on.then_some(color))
+}
+
 /// Apply one attribute element (class 5) to `st`.
 fn attribute(st: &mut State, id: u8, p: &mut Params) -> Option<()> {
     match id {
@@ -2348,18 +2347,38 @@ fn join(i: i64) -> Join {
     }
 }
 
+/// `v` times 2^`e`, in two steps, as 2^1074 for the smallest subnormal does not fit in one.
+fn scaled(v: f64, e: i32) -> f64 {
+    v * 2f64.powi(e / 2) * 2f64.powi(e - e / 2)
+}
+
+/// A nonzero, finite vector as one whose larger component lies in [1, 2), and the power of two
+/// that scales it back. A component too small beside the larger one to keep its digits loses them.
+fn unit(v: [f64; 2]) -> ([f64; 2], i32) {
+    let e = v[0].abs().max(v[1].abs()).log2().floor() as i32;
+    (v.map(|c| scaled(c, -e)), e)
+}
+
+/// How many times wider than drawn upright the characters are: the length of `base` over the
+/// length of `up`, two VDC vectors, times `expansion`. The powers of two are added apart, so only
+/// a width out of the range of a number overflows. Not finite for a vector of no length.
+fn char_width(base: [f64; 2], up: [f64; 2], expansion: f64) -> f64 {
+    let measurable = |v: [f64; 2]| v != [0.0; 2] && v.iter().all(|c| c.is_finite());
+    if !measurable(base) || !measurable(up) || !expansion.is_finite() {
+        return f64::NAN;
+    }
+    if expansion == 0.0 {
+        return 0.0;
+    }
+    let (([bx, by], b), ([ux, uy], u), ([k, _], e)) = (unit(base), unit(up), unit([expansion, 0.0]));
+    scaled(bx.hypot(by) / ux.hypot(uy) * k, b - u + e)
+}
+
 /// Whether two nonzero, finite VDC directions are parallel. Each vector is first scaled by a
 /// power of two, which is exact, so its larger component lies in [1, 2) and the products neither
 /// overflow nor underflow.
 fn parallel(a: [f64; 2], b: [f64; 2]) -> bool {
-    let unit = |v: [f64; 2]| {
-        let m = v[0].abs().max(v[1].abs());
-        // In two steps, as 2^1074 for the smallest subnormal does not fit in one.
-        let e = -(m.log2().floor() as i32);
-        let (s1, s2) = (2f64.powi(e / 2), 2f64.powi(e - e / 2));
-        [v[0] * s1 * s2, v[1] * s1 * s2]
-    };
-    let (a, b) = (unit(a), unit(b));
+    let ((a, _), (b, _)) = (unit(a), unit(b));
     // Kahan's determinant: the rounding error of one product is carried by a fused multiply-add,
     // so the result is zero only when the determinant is.
     let w = a[1] * b[0];
