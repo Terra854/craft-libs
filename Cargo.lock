@@ -3156,6 +3156,7 @@ dependencies = [
  "craft-font-cmap",
  "craft-font-info",
  "craft-font-os-windows",
+ "craft-win32",
  "craft-zip",
  "flate2",
  "log",
