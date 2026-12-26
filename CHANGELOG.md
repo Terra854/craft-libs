@@ -4,6 +4,17 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-png, craft-gif, craft-zip: an output that failed gets no more writes
+
+- `craft_png::write_8bit` and `write_16bit`, `craft_gif::write::AnimationWriter` and `craft_zip::Writer::to_writer` make no
+  more calls to the caller's output once one has failed. They wrote the end of the file to it after the error, when the
+  encoder inside was dropped.
+- After such a failure `AnimationWriter` and `craft_zip::Writer` return an error from every later call. An entry of
+  `craft_zip::Writer::add_with` whose closure fails by itself can still be added again.
+- `craft_zip::Writer` makes a write the destination interrupted (`ErrorKind::Interrupted`) again. At the end of a deflated
+  entry it failed the archive.
+- No signature changes.
+
 ### craft-ui-contract: a tooltip as tall as its room stands clear of the pointer
 
 - A rich tooltip body that takes all the room it is offered and lies under the mouse pointer is laid out again in the room
