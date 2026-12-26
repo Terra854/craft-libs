@@ -1216,7 +1216,7 @@ pub(crate) mod trials {
         let mut lifts = Lifts { shown: vec![lift], ..Default::default() };
         lifts.send(window, owner, Event::WindowFocused(true), false, None);
         lifts.send(window, owner, Event::WindowFocused(false), false, None);
-        lifts.send(window, owner, Event::Text("a".into()), false, None);
+        lifts.send(window, owner, crate::testing::input::text("a"), false, None);
         assert_eq!(deliver(&mut lifts, owner), [Event::WindowFocused(false)], "only the loss of the focus goes without keys");
     }
 
