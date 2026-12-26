@@ -69,6 +69,12 @@ All crates share the workspace version. See [the versioning policy](docs/version
   without comparing it each time. With a 15 MB font, the conversion used to stop with "the program runs too long" after
   about 13,000 new characters and sizes, or 5,000 on wasm32. No call changes.
 
+### craft-pathops: smoothing simple closed paths takes less time at low levels
+
+- `smooth_level`, `smooth_level_with_origin` and `smooth_part` smooth a closed path on a grid of up to 65,536 cells. When
+  its samples need fewer cells than the grid has, at most two for each sample, only those are smoothed, as for open
+  paths. The results are the same within rounding.
+
 ### craft-ui-widgets, craft-ui-patterns: a stacked slider row shows its reset dot
 
 - `SliderField::reset_dot(true)` shows the reset dot after the caption of a stacked field while its value differs from
