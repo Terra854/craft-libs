@@ -253,6 +253,8 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - A key or a wheel notch on a `Slider`, `SliderField` or `RangeSlider` with a step takes a value between two stops to the
   next stop in its direction, as the number field does. With a step of 0.1, Up from 35.264 gave 35.4 and Alt+Up from
   35.21 went down to 35.2. Both give 35.3. The same applies from an end of the range that is not on a stop.
+- Alt with an arrow key is a fine step on a horizontal `Slider` and `SliderField`, as it is on a vertical one. It did
+  nothing there.
 - With `stored_offsets(Some(places))`, a key or a wheel notch on the slider of a `SliderField` or the popup slider of a
   `NumberField` goes past the stops that those decimals round back to the value.
 - A value typed next to a step, such as 35.299999 with a step of 0.1, goes to 35.3 on Up when the field commits that many

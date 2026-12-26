@@ -627,10 +627,11 @@ impl Component for Slider<'_> {
 
     /// A slider keeps the arrows along its track and leaves the two across it to a roving group around it, so Left and
     /// Right move along a row of vertical faders and Up and Down along a column of horizontal sliders. With no group
-    /// to take them, the arrows across the track still step the value.
+    /// to take them, the arrows across the track still step the value. Alt with an arrow is a fine move on either axis:
+    /// the kept arrows tell that only of a slider that keeps Up and Down.
     fn keys(&self) -> KeyUse {
         let along = if self.axis == Axis::X { KeepKeys::InlineArrows } else { KeepKeys::VerticalArrows };
-        Self::KEYS.with_keep(along).with_moves()
+        Self::KEYS.with_keep(along).with_value(true).with_moves()
     }
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
