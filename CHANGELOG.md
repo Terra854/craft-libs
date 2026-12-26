@@ -12,8 +12,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ### craft-draw: Shift keeps a dragged path segment straight
 
-- With Shift held, a segment dragged under `BezierOverlay` moves along the nearest axis or diagonal, as an anchor
-  does. It followed the pointer before.
+- With Shift held, a segment dragged under `BezierOverlay` moves along an axis when the drag is less than 30° from it,
+  and along a 45° diagonal otherwise, as an anchor does. It followed the pointer before.
 
 ### craft-ui-widgets: nested options of a `Select` or `ComboBox` step in evenly
 
