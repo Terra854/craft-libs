@@ -33,6 +33,8 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - A wheel turn of several lines steps a `ComboBox` by as many options. It stepped one.
 - A `FontPicker` that waits for font information keeps the end of a wheel gesture longer than the 64 frames of input it
   holds. The gesture was not committed, and the next one joined it.
+- When the host replaces the family while a wheel gesture over a `FontPicker` has stepped nothing yet, the rest of that
+  gesture no longer steps from the replacement.
 
 ### craft-platform: a captured clipboard offer says when the copying app didn't answer
 

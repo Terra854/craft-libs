@@ -815,6 +815,89 @@ fn a_host_family_change_discards_the_gesture_that_runs_behind_a_waiting_one() {
     }
 }
 
+/// A host replaces the family while a gesture has stepped nothing yet, with half a notch turned or a notch past the first
+/// family: the rest of the gesture does not step from the replacement, and the next gesture does.
+#[trial]
+fn a_host_family_change_discards_the_rest_of_a_gesture_that_stepped_nothing() {
+    let all = listed(&three_faces(), &FontFilters::default(), &[]);
+    for (turn, idle) in [(-0.5, 0), (-0.5, 2), (1.0, 0), (1.0, 2)] {
+        let case = format!("{turn} lines, {idle} idle frames");
+        let (mut fx, seen) = rig(three_faces(), vec![]);
+        seen.borrow_mut().family = all[0].clone();
+        aim_at_field(&mut fx);
+        fx.frame(vec![wheel_lines(turn)]);
+        fx.idle(idle);
+        assert_eq!(seen.borrow().family, all[0], "nothing steps ({case})");
+        seen.borrow_mut().family = all[1].clone();
+        fx.frame(vec![wheel_lines(turn)]);
+        fx.advance(GESTURE_GAP * 2.0).idle(3);
+        assert_eq!(seen.borrow().family, all[1], "the host's family stays ({case})");
+        assert!(seen.borrow().picks.is_empty(), "nothing is picked ({case}): {:?}", seen.borrow().picks);
+
+        fx.frame(vec![wheel_lines(-1.0)]);
+        fx.advance(GESTURE_GAP * 2.0).idle(3);
+        assert_eq!(seen.borrow().picks, [(all[2].clone(), None)], "the next gesture steps from it ({case})");
+    }
+}
+
+/// The list opens and closes while a gesture runs, which drops the gesture's queued notch. An arrow then waits for font
+/// information, and the host replaces the family: neither the arrow nor the rest of the gesture steps from it.
+#[trial]
+fn a_gesture_that_outlives_its_dropped_steps_is_discarded_by_a_host_family_change() {
+    let (all, mut fx, seen, jobs) = waiting_wheel_gesture(1);
+    fx.frame(vec![wheel_lines(-0.5)]);
+    fx.key(Key::ArrowDown, Modifiers::ALT);
+    fx.key(Key::Escape, Modifiers::NONE);
+    fx.key(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(seen.borrow().family, all[0], "the arrow waits");
+    seen.borrow_mut().family = all[1].clone();
+    fx.frame(vec![wheel_lines(-0.5)]);
+    jobs.run_all();
+    fx.settle();
+    fx.advance(GESTURE_GAP * 2.0).idle(3);
+    assert_eq!(seen.borrow().family, all[1], "the host's family stays");
+    assert!(seen.borrow().picks.is_empty(), "nothing is picked: {:?}", seen.borrow().picks);
+}
+
+/// The host replaces the family under the open list while a gesture with half a notch turned goes on: the other half, over
+/// the field closed again, steps nothing.
+#[trial]
+fn a_host_family_change_under_the_open_list_discards_the_rest_of_the_gesture() {
+    let all = listed(&three_faces(), &FontFilters::default(), &[]);
+    let (mut fx, seen) = rig(three_faces(), vec![]);
+    seen.borrow_mut().family = all[0].clone();
+    aim_at_field(&mut fx);
+    fx.frame(vec![wheel_lines(-0.5)]);
+    fx.key(Key::ArrowDown, Modifiers::ALT);
+    seen.borrow_mut().family = all[1].clone();
+    fx.idle(1);
+    fx.key(Key::Escape, Modifiers::NONE);
+    fx.frame(vec![wheel_lines(-0.5)]);
+    fx.advance(GESTURE_GAP * 2.0).idle(3);
+    assert_eq!(seen.borrow().family, all[1], "the host's family stays");
+    assert!(seen.borrow().picks.is_empty(), "nothing is picked: {:?}", seen.borrow().picks);
+}
+
+/// The host replaces the family in the pass that opens the list, and the wheel gesture that ran ends under the open list.
+/// The next gesture, over the closed field, steps from the replacement.
+#[trial]
+fn a_discarded_gesture_that_ends_under_the_open_list_leaves_the_next_one_alone() {
+    let all = listed(&three_faces(), &FontFilters::default(), &[]);
+    let (mut fx, seen) = rig(three_faces(), vec![]);
+    seen.borrow_mut().family = all[0].clone();
+    aim_at_field(&mut fx);
+    fx.frame(vec![wheel_lines(-0.5)]);
+    seen.borrow_mut().family = all[1].clone();
+    fx.key(Key::ArrowDown, Modifiers::ALT);
+    fx.advance(GESTURE_GAP * 2.0).idle(3);
+    fx.key(Key::Escape, Modifiers::NONE);
+    fx.settle();
+    assert_eq!(seen.borrow().family, all[1], "the host's family stays");
+    fx.frame(vec![wheel_lines(-1.0)]);
+    fx.advance(GESTURE_GAP * 2.0).idle(3);
+    assert_eq!(seen.borrow().picks, [(all[2].clone(), None)], "the next gesture steps from it");
+}
+
 /// A gesture that the device cancels while it waits takes back its own notches only: the one before it, which its start
 /// ended, is still committed, also when the queue was full.
 #[trial]
