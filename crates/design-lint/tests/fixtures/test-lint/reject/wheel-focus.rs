@@ -338,3 +338,74 @@ fn click_and_tell(h: &mut Harness, label: &str) -> bool {
     assert!(h.fixture.settled(), "{}", format!("clicked {label}"));
     h.fixture.settled()
 }
+
+/// Beside its center by the width of another field, and with a value that it had before the wheel.
+#[trial]
+fn assertions_on_another_value() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    assert!(click_place(&mut h, h.target("X position").center() + vec2(scale("Width"), 0.0)));
+    h.type_into("X position", "130");
+    let before = h.number("X position");
+    let copied = before;
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    assert!(close(copied, 130.0));
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center())]);
+    save_step_check(&mut h);
+}
+
+fn save_step_check(h: &mut Harness) {
+    let before = h.target("X position").value;
+    h.fixture.frame(vec![wheel_lines(1.0)]).idle(1);
+    assert_eq!(before, "130");
+}
+
+/// The saved value is the X of another fixture.
+#[trial]
+fn a_saved_value_of_another_fixture() {
+    let mut left = harness();
+    let mut right = harness();
+    right.type_into("X position", "130");
+    left.type_into("X position", "130");
+    left.fixture.frame(vec![moved(left.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    left.fixture.click(&left.target("Height"));
+    let other = right.target("X position").value;
+    let copied = other.clone();
+    assert_eq!(copied, "130");
+}
+
+/// The value of X may not be read.
+#[trial]
+fn a_saved_condition_that_can_skip_the_read() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = linked || h.target("X position").value == "131";
+    assert!(stepped);
+}
+
+/// The functions read the X of a fixture that they build.
+#[trial]
+fn functions_that_check_their_own_fixture() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    check_own_value();
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    check_own_saved_value();
+}
+
+fn check_own_value() {
+    let mut own = harness();
+    own.fixture.click(&own.target("Height"));
+    assert!(close(own.number("X position"), 130.0));
+}
+
+fn check_own_saved_value() {
+    let mut own = harness();
+    own.fixture.click(&own.target("Height"));
+    let shown = own.target("X position").value;
+    assert_eq!(shown, "130");
+}

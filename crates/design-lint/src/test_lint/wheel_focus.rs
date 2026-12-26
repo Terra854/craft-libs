@@ -129,12 +129,30 @@ impl Helper {
     }
 }
 
+/// What controls showed at one point of a body. It says nothing of a later turn.
+#[derive(Clone, Default)]
+struct Saved {
+    /// The turns before it whose focused field it shows.
+    turns: Vec<Turn>,
+    /// The controls that an assertion on it checks for the caller of the body.
+    reads: Vec<SavedRead>,
+}
+
+#[derive(Clone, PartialEq)]
+struct SavedRead {
+    control: Control,
+    /// The fixture that it is in.
+    source: Option<String>,
+    /// How many wheels the body had turned, and whether they went to a fixture.
+    wheels: usize,
+    hosted: bool,
+}
+
 /// A name in scope.
 #[derive(Clone)]
 enum Bound {
     Control(Control),
-    /// What the control with this label showed after these turns. It says nothing of a later turn.
-    Saved(String, Vec<Turn>),
+    Saved(Saved),
     Closure(Rc<Helper>),
     /// A `&mut` reference, such as the fixture that a helper takes.
     Mutable,
@@ -288,6 +306,8 @@ struct After {
 
 struct Body<'h> {
     helpers: &'h HashMap<String, Rc<Helper>>,
+    /// For a closure, the names of the code around it.
+    outer: HashSet<String>,
     names: HashMap<String, Bound>,
     state: State,
     /// The fixture that the call around the current node drives.
@@ -335,6 +355,7 @@ impl<'h> Body<'h> {
     fn new(helpers: &'h HashMap<String, Rc<Helper>>, names: Vec<(String, Bound)>) -> Self {
         Self {
             helpers,
+            outer: HashSet::new(),
             names: names.into_iter().collect(),
             state: State::default(),
             host: None,
@@ -395,7 +416,12 @@ impl<'h> Body<'h> {
     /// Whether the current call is about another fixture than the one of `turn`. The code built both and drove both, so
     /// neither can be another name of the other one, or a copy of its fields.
     fn is_elsewhere(&self, turn: &Turn) -> bool {
-        let (Some(turned), Some(reader)) = (&turn.host, &self.reader) else { return false };
+        self.reads_elsewhere(turn, self.reader.as_ref())
+    }
+
+    /// The same for a read of the fixture `reader`.
+    fn reads_elsewhere(&self, turn: &Turn, reader: Option<&String>) -> bool {
+        let (Some(turned), Some(reader)) = (&turn.host, reader) else { return false };
         let known = |host: &str| self.built(host) && self.driven.contains(local_of(host));
         local_of(turned) != local_of(reader) && known(turned) && known(reader)
     }
@@ -440,9 +466,22 @@ impl<'h> Body<'h> {
             self.pending = pending.into_iter().filter(unread).collect();
         }
         if !self.refocused || (read.checked && !self.typed.contains(&read.control)) {
-            self.wheels.iter_mut().for_each(|wheel| {
+            let source = self.reader.clone();
+            self.tell(read, source.as_deref(), self.wheels.len());
+        }
+    }
+
+    /// Tells the caller of the body about a read of the fixture `source`, which came after the first `wheels` wheels. A
+    /// fixture that the body built and drove itself is not the one of the caller.
+    fn tell(&mut self, read: Read, source: Option<&str>, wheels: usize) {
+        let known = |local: &str| self.driven.contains(local) && !self.outer.contains(local);
+        let own = source.filter(|host| self.built(host) && known(local_of(host)));
+        if own.is_none() || own.map(local_of) == self.wheel_host.as_deref().map(local_of) {
+            self.wheels.iter_mut().take(wheels).for_each(|wheel| {
                 wheel.reads.insert(read.clone());
             });
+        }
+        if own.is_none() {
             self.reads.insert(read);
         }
     }
@@ -599,13 +638,17 @@ impl<'h> Body<'h> {
             !args.is_empty() && !known && name.split('_').all(word) && args.iter().all(|arg| self.locates(arg))
         };
         match peel(expr) {
-            Expr::Lit(syn::ExprLit { lit: Lit::Str(_), .. }) | Expr::Path(_) => true,
+            Expr::Lit(syn::ExprLit { lit: Lit::Str(_), .. }) => true,
+            Expr::Path(p) => {
+                let bound = p.path.get_ident().and_then(|name| self.names.get(&name.to_string()));
+                !matches!(bound, Some(Bound::Saved(_)))
+            }
             Expr::Field(f) => matches!(&f.member, Member::Named(name) if name == "rect") && self.locates(&f.base),
             Expr::Try(t) => self.locates(&t.expr),
             // An offset can hold the value of a control: `field.center() + vec2(field.value.len() as f32, 0.0)`.
             Expr::Binary(b) if matches!(b.op, BinOp::Add(_) | BinOp::Sub(_)) => {
                 let offset = Words::of(b.right.to_token_stream());
-                let named = |(name, bound): (&String, &Bound)| matches!(bound, Bound::Control(_)) && offset.has(name);
+                let named = |(name, bound): (&String, &Bound)| matches!(bound, Bound::Control(_) | Bound::Saved(_)) && offset.has(name);
                 self.locates(&b.left) && offset.strings.is_empty() && !self.names.iter().any(named)
             }
             Expr::MethodCall(m) => {
@@ -646,6 +689,23 @@ impl<'h> Body<'h> {
         }
     }
 
+    /// Reads an argument that a function only clicks or points at. The name of a field there reads nothing, and an offset
+    /// from the field can read a value.
+    fn visit_aimed(&mut self, arg: &Expr) {
+        match peel(arg) {
+            Expr::Binary(b) if matches!(b.op, BinOp::Add(_) | BinOp::Sub(_)) && !self.locates(arg) => {
+                self.visit_aimed(&b.left);
+                self.visit_expr(&b.right);
+            }
+            _ => {
+                let aims = self.aims || self.locates(arg);
+                let outer = std::mem::replace(&mut self.aims, aims);
+                self.visit_expr(arg);
+                self.aims = outer;
+            }
+        }
+    }
+
     /// Follows the call of a function of the file or of a closure in a local.
     fn run(&mut self, helper: &Helper, args: &Punctuated<Expr, Token![,]>, span: Span) {
         let number = numbers(args);
@@ -656,11 +716,11 @@ impl<'h> Body<'h> {
             self.move_on();
         }
         for (i, arg) in args.iter().enumerate() {
-            // The name of a field that the function only clicks or points at reads nothing.
-            let aims = self.aims || (helper.aimed.contains(&i) && self.locates(arg));
-            let outer = std::mem::replace(&mut self.aims, aims);
-            self.visit_expr(arg);
-            self.aims = outer;
+            if helper.aimed.contains(&i) {
+                self.visit_aimed(arg);
+            } else {
+                self.visit_expr(arg);
+            }
         }
         for wheel in &helper.wheels {
             if let Some(over) = &wheel.over {
@@ -832,6 +892,7 @@ impl<'h> Body<'h> {
     /// Reads a closure on its own, since it can run at any time.
     fn closure(&mut self, e: &ExprClosure) -> Helper {
         let mut body = Body::new(self.helpers, Vec::new());
+        body.outer.extend(self.names.keys().cloned());
         body.names.clone_from(&self.names);
         body.driven.clone_from(&self.driven);
         let words = Words::of(e.body.to_token_stream());
@@ -839,8 +900,13 @@ impl<'h> Body<'h> {
             Bound::Control(Control::Param(i)) if words.has(name) => Some(*i),
             _ => None,
         }));
-        // An outer parameter has no place in the closure's arguments.
-        body.names.values_mut().filter(|bound| matches!(bound, Bound::Control(Control::Param(_)))).for_each(|bound| *bound = Bound::Other);
+        body.names.values_mut().for_each(|bound| match bound {
+            // An outer parameter has no place in the closure's arguments.
+            Bound::Control(Control::Param(_)) => *bound = Bound::Other,
+            // A value saved before the closure tells nothing of a wheel before its call.
+            Bound::Saved(saved) => saved.reads.clear(),
+            _ => {}
+        });
         for (i, pat) in e.inputs.iter().enumerate() {
             let (pat, ty) = match pat {
                 Pat::Type(typed) => (&*typed.pat, Some(&*typed.ty)),
@@ -879,19 +945,78 @@ impl<'h> Body<'h> {
         self.forget_assigned(from);
     }
 
+    /// What an expression saves of the controls that it reads now, or copies from a local that saved it before:
+    /// `h.target("Width").value`, `stepped.clone()`, `stepped - before`.
+    fn saved(&self, expr: &Expr) -> Option<Saved> {
+        match peel(expr) {
+            Expr::Path(p) => match self.names.get(&p.path.get_ident()?.to_string())? {
+                Bound::Saved(saved) => Some(saved.clone()),
+                _ => None,
+            },
+            // The right side may not run.
+            Expr::Binary(b) if matches!(b.op, BinOp::And(_) | BinOp::Or(_)) => self.saved(&b.left),
+            Expr::Binary(b) => match (self.saved(&b.left), self.saved(&b.right)) {
+                (Some(mut left), Some(right)) => {
+                    for turn in right.turns {
+                        if !left.turns.iter().any(|known| known.same(&turn)) {
+                            left.turns.push(turn);
+                        }
+                    }
+                    for read in right.reads {
+                        if !left.reads.contains(&read) {
+                            left.reads.push(read);
+                        }
+                    }
+                    Some(left)
+                }
+                (left, right) => left.or(right),
+            },
+            expr if saves_value(expr) => {
+                let Some(control @ Control::Label(_)) = self.control(expr) else { return None };
+                let source = source_of(expr);
+                let shown = |turn: &&Turn| {
+                    matches!(&control, Control::Label(label) if turn.focused == *label) && !self.reads_elsewhere(turn, source.as_ref())
+                };
+                let turns = self.pending.iter().filter(shown).cloned().collect();
+                // Text typed into the control after a move of the focus took the place of its value.
+                let typed_over = self.refocused && self.typed.contains(&control);
+                let read = SavedRead { control, source, wheels: self.wheels.len(), hosted: self.wheel_host.is_some() };
+                Some(Saved { turns, reads: if typed_over { Vec::new() } else { vec![read] } })
+            }
+            Expr::Field(f) => self.saved(&f.base),
+            Expr::Try(t) => self.saved(&t.expr),
+            Expr::Cast(c) => self.saved(&c.expr),
+            Expr::MethodCall(m) if m.args.is_empty() || matches!(m.method.to_string().as_str(), "expect" | "unwrap_or_else") => {
+                self.saved(&m.receiver)
+            }
+            _ => None,
+        }
+    }
+
+    /// Follows an assertion on a saved value, which checks the turns before the value was saved.
+    fn check_saved(&mut self, saved: &Saved) {
+        self.pending.retain(|turn| !saved.turns.iter().any(|shown| shown.same(turn)));
+        for SavedRead { control, source, wheels, hosted } in &saved.reads {
+            // The wheels that were only built are gone once the body turns one on a fixture.
+            let before = if *hosted == self.wheel_host.is_some() { *wheels } else { 0 };
+            self.tell(Read { control: control.clone(), checked: true }, source.as_deref(), before);
+        }
+    }
+
     /// What a local with the value `init` is bound to.
     fn bound(&self, init: &Expr) -> Bound {
         if self.lends(init) {
             return Bound::Mutable;
         }
-        if saves_value(init) {
-            return match self.control(init) {
-                Some(Control::Label(label)) => Bound::Saved(label, self.pending.clone()),
-                _ => Bound::Other,
-            };
-        }
-        if let Some(control) = self.control(init) {
+        let value = saves_value(init);
+        if !value && let Some(control) = self.control(init) {
             return Bound::Control(control);
+        }
+        if let Some(saved) = self.saved(init) {
+            return Bound::Saved(saved);
+        }
+        if value {
+            return Bound::Other;
         }
         // `h.left()` and `(&mut left, &mut right)` hold a fixture that has a name already.
         let words = Words::of(init.to_token_stream());
@@ -964,6 +1089,23 @@ fn host_of(expr: &Expr) -> Option<String> {
         Expr::Path(p) => Some(p.path.get_ident()?.to_string()),
         _ => None,
     }
+}
+
+/// The fixture that the arguments of a call borrow, when it is only one.
+fn borrowed_host(args: &Punctuated<Expr, Token![,]>) -> Option<String> {
+    let mut taken = args.iter().filter(|arg| matches!(arg, Expr::Reference(_)));
+    taken.next().filter(|_| taken.next().is_none()).and_then(host_of)
+}
+
+/// The fixture that a value comes from: `h` in `h.target("Width").value` and in `number(&h, "Width").abs()`.
+fn source_of(expr: &Expr) -> Option<String> {
+    host_of(expr).or_else(|| match peel(expr) {
+        Expr::Call(c) => borrowed_host(&c.args),
+        Expr::MethodCall(m) => source_of(&m.receiver),
+        Expr::Field(f) => source_of(&f.base),
+        Expr::Try(t) => source_of(&t.expr),
+        _ => None,
+    })
 }
 
 /// Whether a field or a method tells what a control shows. In a click argument it is a read, and not a place.
@@ -1147,9 +1289,7 @@ impl<'ast> Visit<'ast> for Body<'_> {
                         Some(Bound::Closure(helper)) => helper.host.clone(),
                         _ => None,
                     });
-                    let mut taken = e.args.iter().filter(|arg| matches!(arg, Expr::Reference(_)));
-                    let reader = taken.next().filter(|_| taken.next().is_none()).and_then(host_of);
-                    self.driving(host, reader, |body| body.call(&name, &e.args, false, e.span()));
+                    self.driving(host, borrowed_host(&e.args), |body| body.call(&name, &e.args, false, e.span()));
                 }
             }
             _ => visit::visit_expr_call(self, e),
@@ -1221,8 +1361,9 @@ impl<'ast> Visit<'ast> for Body<'_> {
                     self.used.insert(*i);
                 }
             }
-            Some(Bound::Saved(label, turns)) if self.asserts && !self.explains && !self.aims => {
-                self.pending.retain(|turn| turn.focused != *label || !turns.iter().any(|saved| saved.same(turn)));
+            Some(Bound::Saved(saved)) if self.asserts && !self.explains && !self.aims => {
+                let saved = saved.clone();
+                self.check_saved(&saved);
             }
             Some(Bound::Closure(closure)) => {
                 let closure = Rc::clone(closure);

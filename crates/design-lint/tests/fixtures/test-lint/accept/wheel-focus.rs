@@ -307,6 +307,60 @@ fn a_value_saved_after_the_wheel() {
     assert_eq!(stepped, "131");
 }
 
+/// So does an assertion on a copy of it, on a number made from it, and in a function that saves the value itself.
+#[trial]
+fn copies_of_a_value_saved_after_the_wheel() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    let copied = stepped.clone();
+    assert_eq!(copied, "131");
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value.parse::<f64>().unwrap();
+    let change = stepped - 130.0;
+    assert!(close(change, 1.0));
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    check_saved(&h);
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center())]);
+    step_and_check_saved(&mut h);
+}
+
+fn check_saved(h: &Harness) {
+    let stepped = h.target("X position").value;
+    assert_eq!(stepped, "131");
+}
+
+fn step_and_check_saved(h: &mut Harness) {
+    h.fixture.frame(vec![wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    assert_eq!(stepped, "131");
+}
+
+/// The offset of the click reads X.
+#[trial]
+fn a_value_in_the_offset_of_a_click() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    assert!(click_point(&mut h, h.target("X position").center() + vec2(h.target("X position").value.len() as f32, 0.0)));
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    assert!(click_point(&mut h, h.target("X position").center() + vec2(stepped.len() as f32, 0.0)));
+}
+
+fn click_point(h: &mut Harness, point: Pos2) -> bool {
+    h.fixture.click_at(point);
+    h.fixture.settled()
+}
+
 fn click_target(h: &mut Harness, target: Target) -> bool {
     h.fixture.click(&target);
     h.fixture.settled()
