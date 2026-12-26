@@ -425,6 +425,12 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - A cropped picture in a `.doc` file that an earlier `write` saved now opens at its uncropped size, which is the size
   that file gives.
 
+### craft-ai-core: the days and times of the history are worked out with jiff instead of chrono
+
+- `Day::to_days`, `Day::from_days` and the functions of `history::report` that give a day or a time find the day with
+  jiff, because chrono is unmaintained (RUSTSEC-2026-0543). They return the same values and text as before, the CSV
+  export included, and the public API is the same.
+
 ### craft-doc-binary: the dates of a `.doc` are worked out with jiff instead of chrono
 
 - `read` and `write` convert the creation and save times of a document and the times of its tracked changes with jiff,

@@ -2127,7 +2127,7 @@ dependencies = [
 name = "craft-ai-core"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
 ]
