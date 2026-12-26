@@ -13,7 +13,9 @@ All crates share the workspace version. See [the versioning policy](docs/version
   an open file is the one at a path and has no second name. craft-ai, craft-artcraft-account, craft-asr, craft-flags,
   craft-font-store, craft-ipc, craft-media-catalog, craft-pcraft-bundle, craft-platform, craft-settings,
   craft-theme-store and craft-xtask open their lock files with them.
-- craft-ipc sets the mode of its lock file through the open file, and refuses one that is a hard link.
+- On Unix, craft-ipc sets the mode of its lock file through the open file, and refuses one that is a hard link.
+- `adopt_legacy_recovery` returns the new folder when a link is in place of `recovery-migration.lock`, since an earlier
+  version can hold its lock through that link and still move the old folder.
 
 ### craft-ui-contract, craft-behavior: a content-sized `Grid` with a fill column keeps to its room
 
