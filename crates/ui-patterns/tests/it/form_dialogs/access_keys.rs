@@ -145,7 +145,7 @@ fn labels_underline_their_letters_only_while_alt_is_held() {
 /// the row names.
 #[trial]
 fn a_stacked_range_rows_caption_underlines_its_letter() {
-    let range = |key: &str, label: &str| Param::new(key, label, ParamKind::range(0.0, 100.0, 10.0, SliderScale::Linear));
+    let range = |key: &'static str, label: &'static str| Param::new(key, label, ParamKind::range(0.0, 100.0, 10.0, SliderScale::Linear));
     let params = vec![range("radius", "Radius").access_key('R'), range("level", "Glow Level").access_key_at('L', 5)];
     let mut fixture = Fixture::new(move |ui| {
         ParamDialog::new("stacked", "Stacked", params.clone()).layout(ParamLayout::Stacked).show(ui);

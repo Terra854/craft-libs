@@ -340,7 +340,8 @@ fn a_stacked_range_row_shows_its_caption_icon_and_help_button() {
         let (held, out) = (values.clone(), links.clone());
         let mut fixture = Fixture::new(move |ui| {
             let layout = craft_ui::form::SliderFieldLayout::Stacked;
-            let rows = ParamRows::new("Form", std::slice::from_ref(&param), Bind::bound(&mut *held.borrow_mut())).sliders(layout);
+            let mut fields = held.borrow_mut();
+            let rows = ParamRows::new("Form", std::slice::from_ref(&param), Bind::bound(&mut *fields)).sliders(layout);
             out.borrow_mut().extend(rows.show(ui).help_link);
         });
         fixture.settle();
