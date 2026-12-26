@@ -15,6 +15,7 @@ the reason:
     // wasm-tests: allow(<reason>)
 """
 import fnmatch
+import itertools
 import re
 import shlex
 import tempfile
@@ -177,25 +178,27 @@ class Crate:
         builds = [cfgs for _, _, cfgs in self.builds.get(file, [])] or [file_cfgs(file)]
         return all(any(map(wasm_only, cfgs)) for cfgs in builds)
 
-    def dependency_features(self):
+    def dependency_features(self, on_host):
         """{name: whether a wasm32 build has it} of the optional dependencies that are features by their own name.
 
-        Those are the ones that no feature names with `dep:`."""
-        found, tables = {}, [(True, self.manifest)]
+        Those are the ones that no feature names with `dep:`, and the ones that `[features]` has an entry for. Cargo compares
+        the target of a build-dependency with the host, and `on_host` holds the targets that fit it."""
+        found, tables = {}, [(True, True, self.manifest)]
         for target, table in self.manifest.get("target", {}).items():
             cfg = re.fullmatch(r"cfg\((.*)\)", target, re.S)
-            tables.append((holds(parse_cfg(cfg[1]), set()) if cfg else target == "wasm32-unknown-unknown", table))
-        for built, table in tables:
-            for kind in ("dependencies", "build-dependencies"):
+            tables.append((holds(parse_cfg(cfg[1]), set()) if cfg else target == "wasm32-unknown-unknown", target in on_host, table))
+        for built, built_on_host, table in tables:
+            for kind, has in (("dependencies", built), ("build-dependencies", built_on_host)):
                 for name, dependency in table.get(kind, {}).items():
                     if isinstance(dependency, dict) and dependency.get("optional"):
-                        found[name] = found.get(name, False) or built
-        named = {item for items in self.manifest.get("features", {}).values() for item in items}
-        return {name: built for name, built in found.items() if f"dep:{name}" not in named}
+                        found[name] = found.get(name, False) or has
+        features = self.manifest.get("features", {})
+        named = {item for items in features.values() for item in items}
+        return {name: built for name, built in found.items() if name in features or f"dep:{name}" not in named}
 
-    def features(self, options):
+    def features(self, options, on_host):
         """The features a command turns on, with those that they turn on in the crate."""
-        table, dependencies = self.manifest.get("features", {}), self.dependency_features()
+        table, dependencies = self.manifest.get("features", {}), self.dependency_features(on_host)
         names = {name for name, _ in options}
         if "--all-features" in names:
             return {*table, *dependencies}
@@ -216,7 +219,7 @@ class Crate:
         def matches(name, *wanted):
             return any(fnmatch.fnmatchcase(name, value) for option, value in options if option in wanted)
 
-        names, features = {name for name, _ in options}, self.features(options)
+        names = {name for name, _ in options}
         manifests = [(root / value).resolve() for name, value in options if name == "--manifest-path"]
         if names & {"-p", "--package"}:
             if not matches(self.package, "-p", "--package"):
@@ -224,9 +227,13 @@ class Crate:
         elif self.folder / "Cargo.toml" not in manifests:
             return False
         whole = not names & SELECTORS or names & {"--tests", "--all-targets"}
-        return any((whole and table.get("test", True) or ("--lib" in names if target is None else matches(target, "--test")))
-                   and features.issuperset(table.get("required-features", [])) and all(holds(cfg, features) for cfg in cfgs)
-                   for target, table, cfgs in self.builds.get(file, []))
+        # The host is not known here, so the tests have to run whichever targets of build-dependencies fit it.
+        targets = [target for target, table in self.manifest.get("target", {}).items() if "build-dependencies" in table]
+        hosts = [set(some) for count in range(len(targets) + 1) for some in itertools.combinations(targets, count)]
+        return all(any((whole and table.get("test", True) or ("--lib" in names if target is None else matches(target, "--test")))
+                       and features.issuperset(table.get("required-features", [])) and all(holds(cfg, features) for cfg in cfgs)
+                       for target, table, cfgs in self.builds.get(file, []))
+                   for features in (self.features(options, on_host) for on_host in hosts))
 
     def command(self, file):
         target = self.builds[file][0][0]
@@ -265,7 +272,12 @@ def on_pull_requests(lines):
         if key[1] == "run":
             script_end = index + 1 + len(rest)
             continue
-        value = joined(re.sub(r"\s#.*", "", line).partition("if:")[2], rest)
+        first = re.sub(r"\s#.*", "", line).partition("if:")[2]
+        value = joined(first, rest)
+        if value[:1] in ("'", '"'):  # A comment can only follow the closing quote.
+            value = re.sub(r"""^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s+#.*$""", r"\1", value)
+        elif value[:1] not in ("|", ">"):
+            value = joined(first, [re.sub(r"\s#.*", "", text) for text in rest])
         condition = re.match(r"""\s*(?:[>|][-+\d]*\s)?\s*["']?(?:\$\{\{)?\s*(.*?)\s*(?:\}\})?["']?\s*$""", value)
         if not re.search(r"^false$|github\.(event|event_name|(base_|head_)?ref)\b", condition[1]) or re.fullmatch(
                 r"github\.event_name *(== *'pull_request|!= *'(push|schedule|workflow_dispatch))'?", condition[1]):
@@ -575,6 +587,8 @@ class WasmTestTargets(unittest.TestCase):
             f"{self.RUN}\n        if: |  # Only on main.\n          ${{{{ github.event_name == 'push' }}}}",
             f"{self.RUN}\n        if: github.event_name != 'push'\n          && github.ref == 'refs/heads/main'",
             f"{self.RUN}\n        if: ${{{{ false }}}}\n          # Off for now.",
+            f"{self.RUN}\n        if:\n          false # Off for now.",
+            f"{self.RUN}\n        if:\n          'false' # Off for now.",
             f"{self.RUN}\n          page::loads",
             f"true\n          # Not here; {self.RUN}",
             f"true\n      - if: >-\n          false\n        run: {self.RUN}",
@@ -621,6 +635,8 @@ class WasmTestTargets(unittest.TestCase):
             (f"[dependencies]\n{camera}", "", False),
             ('[dependencies]\ncamera = "1"\n', "--all-features", False),
             (f'photo = ["dep:camera"]\n[dependencies]\n{camera}', "--all-features", False),
+            (f'photo = ["dep:camera"]\n[dependencies]\n{camera}', "--features lens", False),
+            (f'camera = ["dep:camera"]\n[dependencies]\n{camera}', "--features lens", True),  # A feature of its own.
         ):
             for needs in ("cfg", "required-features"):
                 with self.subTest(table, options=options, needs=needs):
@@ -632,6 +648,20 @@ class WasmTestTargets(unittest.TestCase):
                         manifest += '[[test]]\nname = "page"\nrequired-features = ["camera"]\n'
                     found = self.check({"tests/page.rs": page}, command=f"{self.RUN} {options}", manifest=manifest)
                     self.assertEqual(found, [] if runs else ["tests/page.rs"])
+        # A build-dependency of one target is there on some hosts only.
+        manifest = self.MANIFEST + f"lens = [\"camera/zoom\", \"screen/zoom\"]\n[target.'cfg(unix)'.build-dependencies]\n{camera}"
+        manifest += "[target.'cfg(windows)'.build-dependencies]\nscreen = { version = \"1\", optional = true }\n"
+        for feature, options, runs in (
+            ('feature = "camera"', "--features camera", True),
+            ('feature = "camera"', "--features lens", False),
+            ('not(feature = "camera")', "--features lens", False),
+            ('not(feature = "camera")', "", True),
+            ('any(not(feature = "camera"), feature = "screen")', "--features lens", False),
+        ):
+            with self.subTest(feature, options=options):
+                page = f'#![cfg(all(target_arch = "wasm32", {feature}))]\n'
+                found = self.check({"tests/page.rs": page}, command=f"{self.RUN} {options}", manifest=manifest)
+                self.assertEqual(found, [] if runs else ["tests/page.rs"])
 
     def test_a_target_without_a_path_may_be_a_folder(self):
         named = '[[test]]\nname = "it"\nrequired-features = ["browser"]\n'
