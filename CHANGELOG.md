@@ -4,6 +4,19 @@ All crates share the workspace version. See [the versioning policy](docs/version
 
 ## Unreleased
 
+### craft-suite-account, craft-atomic: a lock file is not opened through a link
+
+- A symbolic link in place of a lock file is refused, so the file it names is neither opened nor created. The account
+  store sets its lock file's length on every change, and through a link that cut the linked file to 64 bytes or fewer.
+  A lock file that is a hard link still locks, and its length stays as it is.
+- `craft_atomic::open_lock_file` and `open_lock_file_with` open a lock file this way, and `is_only_name` tells whether
+  an open file is the one at a path and has no second name. craft-ai, craft-artcraft-account, craft-asr, craft-flags,
+  craft-font-store, craft-ipc, craft-media-catalog, craft-pcraft-bundle, craft-platform, craft-settings,
+  craft-theme-store and craft-xtask open their lock files with them.
+- On Unix, craft-ipc sets the mode of its lock file through the open file, and refuses one that is a hard link.
+- `adopt_legacy_recovery` returns the new folder when a link is in place of `recovery-migration.lock`, since an earlier
+  version can hold its lock through that link and still move the old folder.
+
 ### craft-ui-contract: a web page's screen reader hears which popup a control opens
 
 - The web build's accessibility elements carry `aria-haspopup` with the kind of popup (menu, listbox, tree, grid or
