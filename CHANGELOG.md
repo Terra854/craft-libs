@@ -20,6 +20,16 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - Every row of a `Link` in a sentence says whether its popup is open, and Expand and Collapse work on each. Only the
   first row did. A read-only link offers neither.
 
+### craft-behavior, craft-draw: a negative W or H mirrors a turned transform box in place
+
+- A negative W or H set on a box turned by more than a quarter turn mirrors it where it stands. `BoxState::with_parts`
+  turned it by a half as well. `TransformFields` keeps showing the sign and the angle as typed while the app keeps the
+  `TransformRow`; one made anew with `TransformRow::new` reads the same box as the other side mirrored, half a turn on.
+- A box that `TransformFields` left at a W or H of 0 also opens again after the app turned or scaled it, or moved its
+  reference point along it. It used to stay flat.
+- After an undo or a redo to any of the last 32 boxes left flat, the box opens with its own size and angle. The fields
+  remembered the last one only.
+
 ### craft-markdown, craft-flow, craft-html, craft-odf: a quoted list item keeps its further paragraphs
 
 - Markdown import: a further paragraph of a list item in a block quote, and a quote in a list item, were joined to the
@@ -178,6 +188,17 @@ All crates share the workspace version. See [the versioning policy](docs/version
   out as before.
 - Rows that run past a collection's view by half a point or less, as rounding can make them, show no scroll bar.
 
+### craft-font-manager, craft-ui-widgets: a small wheel turn over a font picker or a combo box no longer skips entries
+
+- The wheel over a closed `FontPicker` or `ComboBox` steps one entry a whole notch, as over a `Select`. Each event of a
+  trackpad or a fine wheel used to step one, so a short swipe ran through many fonts. Parts of a notch now add up during
+  a gesture. No call changes.
+- A wheel turn of several lines steps a `ComboBox` by as many options. It stepped one.
+- A `FontPicker` that waits for font information keeps the end of a wheel gesture longer than the 64 frames of input it
+  holds. The gesture was not committed, and the next one joined it.
+- When the host replaces the family while a wheel gesture over a `FontPicker` has stepped nothing yet, the rest of that
+  gesture no longer steps from the replacement, also when an arrow key stepped during the gesture.
+
 ### craft-platform: a captured clipboard offer says when the copying app didn't answer
 
 These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_files_from`:
@@ -285,6 +306,20 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - On Windows, a window that an app opens with egui itself and gives an owner (`ViewportBuilder::with_owner`) counts as
   hidden while that owner is minimized: a closing popup does not give it the focus, and the palettes it owns hide.
 
+### craft-ui-contract: the window under a point is the one in front after a change of level
+
+- `WindowHost::viewports_under`, `viewport_at` and `viewports_at` follow a window whose level changes, by a command, its
+  builder or `WindowAction::SetLevel`. On Windows a window that goes from the topmost level to the ordinary one comes in
+  front of the focused one, and a focused window sent to the bottom and back stays behind the others until it is pressed
+  or takes the focus again. On macOS a window comes in front at each level it takes. They listed the focused window
+  first.
+- `runtime::windows::logic` takes note of the window commands the app sent before it while every window is hidden, so a
+  window shown, put on top or made to pass the pointer that way is listed as it stands.
+- On Windows a window opened with egui whose owner is replaced is listed at the level, and with the pointer passthrough,
+  its builder names. It kept those a command gave the window before it.
+- The focused window stays behind a window raised over it when the app moves or resizes it, also to a size outside its
+  limits. A user move or resize, including a slow drag, puts it back in front. Apps change nothing.
+
 ### craft-ui-contract: a right click on a panel's icon no longer toggles its flyout
 
 - A right click on an icon of a panel column collapsed to icons opens the icon's menu. It also opened or closed the
@@ -382,11 +417,30 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - A cropped picture in a `.doc` file that an earlier `write` saved now opens at its uncropped size, which is the size
   that file gives.
 
+### craft-doc-binary: the dates of a `.doc` are worked out with jiff instead of chrono
+
+- `read` and `write` convert the creation and save times of a document and the times of its tracked changes with jiff,
+  because chrono is unmaintained (RUSTSEC-2026-0543). They accept the same dates, return the same text and write the same
+  bytes as before, and the public API is the same.
+
 ### craft-font-manager: the date of a font list comes from craft-i18n instead of chrono
 
 - The fonts panel and the font sources work out the day a font list was issued with `craft_i18n::DateTime`, which uses
   jiff, because chrono is unmaintained (RUSTSEC-2026-0543). They show the same UTC day as before, and the public API is
   the same.
+
+### craft-drawingml: the days of date formats are worked out with jiff instead of chrono
+
+- `numfmt::format` and `numfmt::format_dated` find the day of a serial date with jiff, because chrono is unmaintained
+  (RUSTSEC-2026-0543). They return the same text as before for every value, and the public API is the same.
+
+### craft-vcard: a contact's birthday is a jiff date instead of a chrono one (breaking)
+
+- Breaking: `Contact::birthday` is an `Option<jiff::civil::Date>` in place of an `Option<chrono::NaiveDate>`, because
+  chrono is unmaintained (RUSTSEC-2026-0543). Code that sets the birthday calls `Date::new(year, month, day)`, and code
+  that reads it calls `year()`, `month()` and `day()`, which are `i16` and `i8`. The workspace is on jiff 1.1.
+- `parse`, `parse_bytes` and `write` read the same birthdays and write the same text as before. A jiff date
+  ends at 9999-12-31, which is also the last birthday `write` gives a card.
 
 ### craft-pcap: packet times are written with jiff instead of chrono
 
@@ -1662,6 +1716,19 @@ These change `SystemClipboard`'s `capture_offer`, `read_paste_from` and `read_fi
 - In an open `CellGrid` cell, Shift+arrows that ended where they began, then Backspace, used to leave the deleted stretch
   marked as selected. The next delete or typed character stopped the app, or in the middle of a text took the wrong
   character.
+
+### craft-font-store: files are read and moved in the folder the store holds
+
+- For a family an app made, installs and removals read the files through the folder they hold open, as they already moved
+  them. When a link or another folder took the folder's place before the files were compared, an install could report the
+  family as installed. It now gives `OwnFontError::InTheWay`.
+- An install that has something to change gives `Error::Io` when a link is in the place of `.staging/`, and a removal does
+  when one is in the place of `.removing/`. A link in the place of `.staging/` that only keeps old files from being
+  cleared away gives no error, and those files stay. No old temporary folder is deleted through a link. An app that
+  linked one of the two folders to another folder has to remove the link.
+- A failed install puts the files it replaced back also when `.staging/` was renamed meanwhile.
+- When a failed removal puts a folder or a link back, it no longer replaces a file or a link made in its place at the same
+  moment. What can't go back stays under `.removing/`, and the error names the path.
 
 ### craft-font-store: a withdrawn font stays withdrawn when the ledger could not be saved after it
 
