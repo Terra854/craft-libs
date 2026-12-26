@@ -8656,6 +8656,24 @@ fn a_focused_window_sized_past_its_limits_by_the_app_stays_behind_a_raised_one()
     }
 }
 
+/// A window that is replaced in the frame its builder changes its size is held to the limit its builder names, not to one
+/// a command gave the window before it: a focused window stays behind one raised over it when it comes to that limit.
+#[trial]
+fn a_focused_window_replaced_with_a_size_past_its_limit_stays_behind_a_raised_one() {
+    let limited = ViewportBuilder::default().with_max_inner_size([320.0, 320.0]);
+    let mut over = RaisedOver::new(limited.clone());
+    over.main_pass(None);
+    over.own_pass(1.0, 0.0, 300.0);
+    over.main_pass(Some(ViewportCommand::MaxInnerSize(Vec2::splat(500.0))));
+    over.raise();
+    over.builder = limited.with_inner_size([400.0, 400.0]).with_taskbar(false);
+    over.main_pass(None);
+    over.own_pass(1.1, 0.0, 320.0);
+    assert_eq!(over.front(), Some(over.raised), "replaced, and held to its builder's limit");
+    over.own_pass(1.2, 0.0, 300.0);
+    assert_eq!(over.front(), Some(over.focused), "then resized by the user");
+}
+
 /// A limit that is not finite on both axes takes the window's limit away and resizes nothing: a focused window comes in
 /// front of one raised over it when the user gives it the size the finite axis names.
 #[trial]

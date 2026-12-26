@@ -731,14 +731,15 @@ impl Record {
         };
         let placed_before = placed(&self.builder);
         let recreated = viewport::builder_recreated(&mut self.builder, builder, os) || owner_recreated;
+        // A window that opens has the limits its builder names, not those a command gave the one before it, also for the size
+        // sent to it here.
+        if recreated || placed_before.is_none() {
+            self.size_limits = self.builder.as_ref().map(viewports::SizeLimits::of).unwrap_or_default();
+        }
         if let Some(((corner_before, sizes_before), (corner, sizes))) = placed_before.zip(placed(&self.builder)) {
             let as_sent = [viewports::SentSize::Exact, viewports::SentSize::AtLeast, viewports::SentSize::AtMost];
             let changed = sizes.into_iter().zip(sizes_before).zip(as_sent).filter(|((size, before), _)| size != before);
             self.note_sent_places(corner.filter(|_| corner != corner_before), changed.filter_map(|((size, _), sent)| size.map(sent)));
-        }
-        // A window that opens has the limits its builder names, not those a command gave the one before it.
-        if recreated || placed_before.is_none() {
-            self.size_limits = self.builder.as_ref().map(viewports::SizeLimits::of).unwrap_or_default();
         }
         recreated
     }
