@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GATE = ROOT / "scripts/ci-workspace-tests.sh"
 MARKER = re.compile(r"\s*#\s*gate-profiles:\s*(.*?)\s*$")
 ALLOW = re.compile(r"allow\((.*\S.*)\)")
-KEY = re.compile(r"(?P<lead>\s*(?:- +)*)(?P<key>[\w-]+): +(?:&[\w-]+ +)?(?P<value>\S.*)$")
+KEY = re.compile(r"(?P<lead>\s*(?:- +)*)(?P<quote>[\"']?)(?P<key>[\w-]+)(?P=quote): +(?:&[\w-]+ +)?(?P<value>\S.*)$")
 BLOCK = re.compile(r"(?P<style>[|>])[-+]?(?P<indent>[1-9]?)[-+]?\s*(?:#.*)?$")
 # A quoted value, with the comment after it.
 QUOTED = re.compile(r"""(?P<text>"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:\s+#.*)?""", re.S)
@@ -48,6 +48,11 @@ UNKNOWN, VALUE = "$EXPRESSION", "$VALUE"
 # A line up to the file of a redirection. A quoted `>` ends in its quote, Bash or PowerShell can escape one, and one after
 # an open `${` is text.
 REDIRECTION = re.compile(r"(?!.*\$\{).*(?<![\\`])[<>]\s*$", re.S)
+# The word of a redirection, such as `>`, `>>`, `&>` or `<<<`.
+REDIRECTS = re.compile(r"[<>&|]*[<>][<>&|]*")
+# Hold the place of a quoted or escaped `<` and `>`, which redirect nothing, until the line is split into words.
+AS_TEXT = str.maketrans("<>", "\1\2")
+FROM_TEXT = str.maketrans("\1\2", "<>")
 # The options that can come before the subcommand of cargo or nextest and take their value as the next word.
 VALUED = ("--config", "--color", "-Z", "-C", "--manifest-path", "--config-file", "--tool-config-file", "--user-config-file",
           "--profile", "-P")
@@ -86,19 +91,22 @@ def option_values(words, *names):
 
 
 def shell_lines(lines, first):
-    """(line number, command line) of shell source, a line that goes on (a backslash, or PowerShell's backtick) joined."""
-    held, start = "", first
+    """(line number, command line) of shell source, a line that goes on (a backslash, or PowerShell's backtick) joined.
+
+    The shell takes a backslash and its line break out, so a word can go on in the next line."""
+    held, start = None, first
     for number, line in enumerate(lines, first):
-        if not held:
+        if held is None:
             if line.lstrip().startswith("#"):
                 continue
             start = number
-        if line.endswith(("\\", " `")):
-            held += line[:-1] + " "
+        if line.endswith(("\\", " `")) or line == "`":
+            held = (held or "") + line[:-1] + ("" if line.endswith("\\") else " ")
             continue
-        if (held + line).strip():
-            yield start, held + line
-        held = ""
+        line = (held or "") + line
+        if line.strip():
+            yield start, line
+        held = None
     if held:
         yield start, held
 
@@ -139,7 +147,8 @@ def value_lines(value, block=False, base=None):
     further = [block and bool(part.strip()) and part[:base + 1].isspace() for part in parts]
     value = parts[0].strip()
     for index in range(1, len(parts)):
-        value += ("\0" if any(further[index - 1:index + 1]) else "\n") + parts[index].strip()
+        # A line indented further keeps that indentation, which parts its first word from a line that ends in a backslash.
+        value += ("\0" if any(further[index - 1:index + 1]) else "\n") + (parts[index][base:].rstrip() if further[index] else parts[index].strip())
     value = re.sub(r"(?<!\n)\n(?!\n)", " ", value.strip()).replace("\0", "\n")
     quoted = None if block else QUOTED.fullmatch(value)
     if quoted:
@@ -180,11 +189,13 @@ def workflow_lines(text):
             continue
         body = lines[start + 1:index]
         block = BLOCK.match(match["value"])
+        base = column + int(block["indent"]) if block and block["indent"] else None
         if block is not None and block["style"] == "|":
-            yield from shell_lines(body, start + 2)
+            if base is None:
+                base = min((len(part) - len(part.lstrip()) for part in body if part.strip()), default=0)
+            yield from shell_lines([part[base:] for part in body], start + 2)
             continue
         value = "\n".join(([] if block else [match["value"]]) + [part for part in body if block or not part.lstrip().startswith("#")])
-        base = column + int(block["indent"]) if block and block["indent"] else None
         yield from ((start + 1, line) for line in value_lines(value, block is not None, base))
 
 
@@ -199,6 +210,8 @@ def closing(line, index, quote):
         char, expression = line[index], EXPRESSION.match(line, index)
         if expression:
             index = expression.end() - 1
+        elif not quote and (text := ANSI_QUOTED.match(line, index)):
+            index = text.end() - 1
         elif char == "\\" and quote != "'":
             index += 1
         elif char in "'\"" and quote in ("", char):
@@ -239,7 +252,7 @@ def substituted(line, expanded=False):
         elif char == "\\" and quote != "'":
             end += 1
         elif not quote and (text := ANSI_QUOTED.match(line, index)):
-            kept, index = kept + shlex.quote(ansi_unescaped(text[1])), text.end()
+            kept, index = kept + shlex.quote(ansi_unescaped(text[1])).translate(AS_TEXT), text.end()
             continue
         elif char in "'\"" and quote in ("", char):
             quote = "" if quote else char
@@ -264,7 +277,8 @@ def substituted(line, expanded=False):
             one_word = not quote and not expanded and REDIRECTION.match(kept)
             kept, index = kept + (VALUE if one_word else UNKNOWN), variable.end()
             continue
-        kept, index = kept + line[index:end], end
+        text = line[index:end]
+        kept, index = kept + (text.translate(AS_TEXT) if quote or len(text) > 1 else text), end
     return kept, commands
 
 
@@ -287,8 +301,10 @@ def simple_commands(line, expanded=False):
             command = []
             continue
         if index and re.fullmatch(r"-\w*c|-Command", words[index - 1]):
-            yield from simple_commands(word, expanded=True)
-        command.append(word)
+            yield from simple_commands(word.translate(FROM_TEXT), expanded=True)
+        # A redirection and its file are no arguments. UNKNOWN stays, since it can hold words after the file.
+        if not REDIRECTS.fullmatch(word) and (UNKNOWN in word or not index or not REDIRECTS.fullmatch(words[index - 1])):
+            command.append(word.translate(FROM_TEXT))
     yield from evaluated(command)
 
 
@@ -339,7 +355,7 @@ def reached(words, listed):
     # Text that the shell splits into words can hold any option, such as `-p craft-audio`, also after `--features=`.
     # So can a quoted value that stands alone, such as `--package=craft-audio`.
     alone = [word for before, word in zip([""] + words, words)
-             if word.startswith("$") and before not in VALUED_AFTER and before[-1:] not in ("<", ">")]
+             if word.startswith("$") and before not in VALUED_AFTER]
     if alone or any(UNKNOWN in word for word in words):
         return set(listed)
     specs = option_values(words, "-p", "--package")
@@ -465,6 +481,10 @@ class WorkflowProfiles(unittest.TestCase):
             "cargo test -p craft-geom `> $arguments",
             "cargo test -p craft-geom name${suffix:->$arguments}",
             "cargo test -p craft-geom > $(cargo test -p craft-audio)",
+            "cargo test -p craft-audio 2> --release",
+            "cargo > log test -p craft-audio",
+            "cargo test -p craft-geom '>' > log \"$selector\"",
+            r"x=$(printf $'it\'s)'; cargo test -p craft-audio)",
             r"cargo test -p $'craft\055audio'",
             r"printf $'\043 Audio\n'; cargo test -p craft-audio",
             "echo '# Audio'; cargo test -p craft-audio",
@@ -510,6 +530,11 @@ class WorkflowProfiles(unittest.TestCase):
         for command in (
             f"cargo test --workspace {self.CONFIG}",
             f"cargo {self.CONFIG} test -p craft-audio > log 2>&1",
+            f"cargo test -p craft-audio > log {self.CONFIG}",
+            "cargo test -p craft-audio '>' --release",
+            r"cargo test -p craft-audio \> --release",
+            "cargo test -p craft-audio $'>' --release",
+            rf"cargo test -p craft-audio $(printf $'it\'s') {self.CONFIG}",
             "cargo test -p craft-audio --config=.config/cargo-dev.toml --config=./.config/cargo-ci.toml",
             "cargo test -p craft-audio --config '.config\\cargo-dev.toml' --config '.config\\cargo-ci.toml'",
             'cargo test -p craft-geom -- "$filter"',
@@ -553,6 +578,8 @@ class WorkflowProfiles(unittest.TestCase):
             ('      - { run: "echo start\\ncargo test -p craft-audio{0}" }\n', 1),
             ('      - run: "echo start\\ncargo test -p craft-audio{0}" # in quotes\n', 1),
             ('      - run: "cargo test -p craft\\x2daudio{0}"\n', 1),
+            ('      - "run": "cargo test -p craft-audio{0}"\n', 1),
+            ("      - 'run': cargo test -p craft-audio{0}\n", 1),
             ('      - { run: "cargo test -p craft\\u002Daudio{0}" }\n', 1),
             ("    steps: [{ run: cargo test -p craft-audio{0} }]\n", 1),
             ("      - {\n          name: cargo test -p craft-audio,\n          run: cargo test -p craft-audio{0}\n        }\n", 3),
@@ -566,6 +593,11 @@ class WorkflowProfiles(unittest.TestCase):
     def test_a_command_over_several_lines_is_one_command(self):
         for form in ("      - run: |\n          cargo test -p craft-audio \\\n            {0}\n",
                      "      - run: |\n          cargo test -p craft-audio `\n            {0}\n",
+                     "      - run: |\n          cargo test -p craft-audio `\n          `\n            {0}\n",
+                     # A word goes on after a backslash, and the indentation of the next line ends it.
+                     "      - run: |\n          cargo test -p craft-\\\n          audio {0}\n",
+                     "      - run: |2-\n          cargo test -p craft-audio\\\n            {0}\n",
+                     "      - run: >-\n          true &&\n            cargo test -p craft-audio\\\n            {0}\n",
                      "      command: >-\n        cargo test -p craft-audio\n        {0}\n",
                      "      - run: cargo test -p craft-audio\n          {0}\n",
                      "      - run: >2-\n          cargo test -p craft-audio\n          {0}\n",
@@ -595,6 +627,7 @@ class WorkflowProfiles(unittest.TestCase):
         allowed = "# gate-profiles: allow(measures the opt-level 0 build)\n"
         self.assertEqual(self.lines(allowed + command, workflow=False), [])
         self.assertEqual(self.lines(allowed + "# Another comment.\n" + command, workflow=False), [])
+        self.assertEqual(self.lines(allowed + "\\\n" + command, workflow=False), [])
         self.assertEqual(self.lines(f"      {allowed}      - run: {command}"), [])
         self.assertEqual(self.lines(allowed + command + command, workflow=False), [3])
         self.assertEqual(self.lines(allowed + "cargo test -p craft-audio && cargo test -p craft-cms\n", workflow=False), [2])
