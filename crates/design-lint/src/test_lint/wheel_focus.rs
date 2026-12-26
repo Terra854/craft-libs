@@ -109,6 +109,8 @@ struct Helper {
     pending: Vec<Turn>,
     /// Whether it, or a function it calls, sets `pointer_scoped_field_wheel(..)`.
     by_pointer: bool,
+    /// The values that the code around a closure saved and that the closure checks.
+    checks: Vec<Saved>,
 }
 
 impl Helper {
@@ -130,19 +132,22 @@ impl Helper {
 }
 
 /// What controls showed at one point of a body. It says nothing of a later turn.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Saved {
     /// The turns before it whose focused field it shows.
     turns: Vec<Turn>,
     /// The controls that an assertion on it checks for the caller of the body.
     reads: Vec<SavedRead>,
+    /// In a closure, what the code around the closure saved, which an assertion on it checks for that code.
+    around: Vec<Saved>,
 }
 
 #[derive(Clone, PartialEq)]
 struct SavedRead {
     control: Control,
-    /// The fixture that it is in.
+    /// The fixture that it is in, and whether the body had built that one. The name can mean another one later.
     source: Option<String>,
+    built: bool,
     /// How many wheels the body had turned, and whether they went to a fixture.
     wheels: usize,
     hosted: bool,
@@ -153,7 +158,8 @@ struct SavedRead {
 enum Bound {
     Control(Control),
     Saved(Saved),
-    Closure(Rc<Helper>),
+    /// A closure, with the saved values that it checks as the code that names it knows them.
+    Closure(Rc<Helper>, Vec<Saved>),
     /// A `&mut` reference, such as the fixture that a helper takes.
     Mutable,
     /// A value made without a fixture that the code drove before, such as a new fixture.
@@ -347,6 +353,8 @@ struct Body<'h> {
     /// The turns that the functions of the file it calls left pending, with their names.
     taken: Vec<(String, Turn)>,
     by_pointer: bool,
+    /// The values of the code around a closure that the closure checks.
+    checks: Vec<Saved>,
     turns: Vec<Turn>,
     fields: HashSet<String>,
 }
@@ -381,6 +389,7 @@ impl<'h> Body<'h> {
             ran: Vec::new(),
             taken: Vec::new(),
             by_pointer: false,
+            checks: Vec::new(),
             turns: Vec::new(),
             fields: HashSet::new(),
         }
@@ -405,6 +414,7 @@ impl<'h> Body<'h> {
             held: self.holds.then_some(held),
             pending: self.pending.into_iter().map(|turn| Turn { host: None, ..turn }).collect(),
             by_pointer: self.by_pointer,
+            checks: self.checks,
         }
     }
 
@@ -467,15 +477,16 @@ impl<'h> Body<'h> {
         }
         if !self.refocused || (read.checked && !self.typed.contains(&read.control)) {
             let source = self.reader.clone();
-            self.tell(read, source.as_deref(), self.wheels.len());
+            let built = source.as_deref().is_some_and(|host| self.built(host));
+            self.tell(read, source.as_deref(), built, self.wheels.len());
         }
     }
 
     /// Tells the caller of the body about a read of the fixture `source`, which came after the first `wheels` wheels. A
-    /// fixture that the body built and drove itself is not the one of the caller.
-    fn tell(&mut self, read: Read, source: Option<&str>, wheels: usize) {
+    /// fixture that the body built, as `built` tells, and drove itself is not the one of the caller.
+    fn tell(&mut self, read: Read, source: Option<&str>, built: bool, wheels: usize) {
         let known = |local: &str| self.driven.contains(local) && !self.outer.contains(local);
-        let own = source.filter(|host| self.built(host) && known(local_of(host)));
+        let own = source.filter(|host| built && known(local_of(host)));
         if own.is_none() || own.map(local_of) == self.wheel_host.as_deref().map(local_of) {
             self.wheels.iter_mut().take(wheels).for_each(|wheel| {
                 wheel.reads.insert(read.clone());
@@ -662,9 +673,10 @@ impl<'h> Body<'h> {
 
     /// The closure or the function of the file that a call runs.
     fn known(&mut self, name: &str, method: bool) -> Option<Rc<Helper>> {
-        if let (false, Some(Bound::Closure(helper))) = (method, self.names.get(name)) {
-            let helper = Rc::clone(helper);
+        if let (false, Some(Bound::Closure(helper, checks))) = (method, self.names.get(name)) {
+            let (helper, checks) = (Rc::clone(helper), checks.clone());
             self.ran.push(Rc::clone(&helper));
+            self.check_all(&checks);
             return Some(helper);
         }
         let helper = self.helpers.get(name).cloned()?;
@@ -903,8 +915,11 @@ impl<'h> Body<'h> {
         body.names.values_mut().for_each(|bound| match bound {
             // An outer parameter has no place in the closure's arguments.
             Bound::Control(Control::Param(_)) => *bound = Bound::Other,
-            // A value saved before the closure tells nothing of a wheel before its call.
-            Bound::Saved(saved) => saved.reads.clear(),
+            // A value saved before the closure tells nothing of a wheel in the closure or between the two.
+            Bound::Saved(saved) => *saved = Saved { around: vec![std::mem::take(saved)], ..Saved::default() },
+            Bound::Closure(_, checks) if !checks.is_empty() => {
+                *checks = vec![Saved { around: std::mem::take(checks), ..Saved::default() }];
+            }
             _ => {}
         });
         for (i, pat) in e.inputs.iter().enumerate() {
@@ -967,21 +982,27 @@ impl<'h> Body<'h> {
                             left.reads.push(read);
                         }
                     }
+                    for saved in right.around {
+                        if !left.around.contains(&saved) {
+                            left.around.push(saved);
+                        }
+                    }
                     Some(left)
                 }
                 (left, right) => left.or(right),
             },
             expr if saves_value(expr) => {
-                let Some(control @ Control::Label(_)) = self.control(expr) else { return None };
+                let control = self.control(expr)?;
                 let source = source_of(expr);
+                let built = source.as_deref().is_some_and(|host| self.built(host));
                 let shown = |turn: &&Turn| {
                     matches!(&control, Control::Label(label) if turn.focused == *label) && !self.reads_elsewhere(turn, source.as_ref())
                 };
                 let turns = self.pending.iter().filter(shown).cloned().collect();
                 // Text typed into the control after a move of the focus took the place of its value.
                 let typed_over = self.refocused && self.typed.contains(&control);
-                let read = SavedRead { control, source, wheels: self.wheels.len(), hosted: self.wheel_host.is_some() };
-                Some(Saved { turns, reads: if typed_over { Vec::new() } else { vec![read] } })
+                let read = SavedRead { control, source, built, wheels: self.wheels.len(), hosted: self.wheel_host.is_some() };
+                Some(Saved { turns, reads: if typed_over { Vec::new() } else { vec![read] }, around: Vec::new() })
             }
             Expr::Field(f) => self.saved(&f.base),
             Expr::Try(t) => self.saved(&t.expr),
@@ -996,10 +1017,22 @@ impl<'h> Body<'h> {
     /// Follows an assertion on a saved value, which checks the turns before the value was saved.
     fn check_saved(&mut self, saved: &Saved) {
         self.pending.retain(|turn| !saved.turns.iter().any(|shown| shown.same(turn)));
-        for SavedRead { control, source, wheels, hosted } in &saved.reads {
+        for SavedRead { control, source, built, wheels, hosted } in &saved.reads {
             // The wheels that were only built are gone once the body turns one on a fixture.
             let before = if *hosted == self.wheel_host.is_some() { *wheels } else { 0 };
-            self.tell(Read { control: control.clone(), checked: true }, source.as_deref(), before);
+            self.tell(Read { control: control.clone(), checked: true }, source.as_deref(), *built, before);
+        }
+        for around in &saved.around {
+            if !self.checks.contains(around) {
+                self.checks.push(around.clone());
+            }
+        }
+    }
+
+    /// Follows the call of a closure that checks the values `checks`.
+    fn check_all(&mut self, checks: &[Saved]) {
+        if !self.explains {
+            checks.iter().for_each(|saved| self.check_saved(saved));
         }
     }
 
@@ -1201,7 +1234,8 @@ impl<'ast> Visit<'ast> for Body<'_> {
                 let bound = if let Expr::Closure(closure) = peel(&init.expr) {
                     let closure = Rc::new(self.closure(closure));
                     self.closures.push(Rc::clone(&closure));
-                    Bound::Closure(closure)
+                    let checks = closure.checks.clone();
+                    Bound::Closure(closure, checks)
                 } else {
                     // The body can still read the control through the local, which `let Ok(value) = ..` does not name.
                     let finds = bound_name(&local.pat).is_some() && self.control(&init.expr).is_some() && self.locates(&init.expr);
@@ -1275,6 +1309,7 @@ impl<'ast> Visit<'ast> for Body<'_> {
 
     fn visit_expr_closure(&mut self, e: &'ast ExprClosure) {
         let closure = self.closure(e);
+        self.check_all(&closure.checks);
         self.lend_closure(&closure);
     }
 
@@ -1286,7 +1321,7 @@ impl<'ast> Visit<'ast> for Body<'_> {
                     // `type_into(&mut fixture, "Width", "1")`, or a closure that holds the fixture.
                     let lent = e.args.iter().find(|arg| self.lends(arg)).and_then(host_of);
                     let host = lent.or_else(|| match self.names.get(&name) {
-                        Some(Bound::Closure(helper)) => helper.host.clone(),
+                        Some(Bound::Closure(helper, _)) => helper.host.clone(),
                         _ => None,
                     });
                     self.driving(host, borrowed_host(&e.args), |body| body.call(&name, &e.args, false, e.span()));
@@ -1365,9 +1400,10 @@ impl<'ast> Visit<'ast> for Body<'_> {
                 let saved = saved.clone();
                 self.check_saved(&saved);
             }
-            Some(Bound::Closure(closure)) => {
-                let closure = Rc::clone(closure);
+            Some(Bound::Closure(closure, checks)) => {
+                let (closure, checks) = (Rc::clone(closure), checks.clone());
                 self.ran.push(Rc::clone(&closure));
+                self.check_all(&checks);
                 self.lend_closure(&closure);
             }
             None => self.by_pointer |= runs(name),

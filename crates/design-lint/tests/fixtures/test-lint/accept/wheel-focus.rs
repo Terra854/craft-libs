@@ -343,6 +343,43 @@ fn step_and_check_saved(h: &mut Harness) {
     assert_eq!(stepped, "131");
 }
 
+/// A closure checks the value that the code around it saved, also when another closure calls it.
+#[trial]
+fn closures_that_check_a_saved_value() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    let check = || assert_eq!(stepped, "131");
+    check();
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    let check = || assert_eq!(stepped, "131");
+    let check_all = || check();
+    check_all();
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    let stepped = h.target("X position").value;
+    (0..1).for_each(|_| assert_eq!(stepped, "131"));
+}
+
+/// The caller gives the label of the control whose value a function saves.
+#[trial]
+fn a_function_that_saves_the_value_of_a_label() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    check_saved_label(&h, "X position");
+}
+
+fn check_saved_label(h: &Harness, label: &str) {
+    let stepped = h.target(label).value;
+    assert_eq!(stepped, "131");
+}
+
 /// The offset of the click reads X.
 #[trial]
 fn a_value_in_the_offset_of_a_click() {

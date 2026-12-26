@@ -409,3 +409,40 @@ fn check_own_saved_value() {
     let shown = own.target("X position").value;
     assert_eq!(shown, "130");
 }
+
+/// The name of its fixture means another value when the function checks the saved one.
+#[trial]
+fn a_function_that_reuses_the_name_of_its_fixture() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    check_own_value_later();
+}
+
+fn check_own_value_later() {
+    let mut own = harness();
+    own.fixture.click(&own.target("Height"));
+    let shown = own.target("X position").value;
+    let own = own.fixture.tree();
+    assert_eq!(shown, "130");
+}
+
+/// The closure and the function check the value from before the second wheel.
+#[trial]
+fn a_wheel_after_the_value_that_a_call_checks() {
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    let stepped = h.target("X position").value;
+    let check = || assert_eq!(stepped, "131");
+    h.fixture.frame(vec![moved(h.target("Width").center()), wheel_lines(1.0)]).idle(1);
+    h.fixture.click(&h.target("Height"));
+    check();
+    h.type_into("X position", "130");
+    h.fixture.frame(vec![moved(h.target("Width").center())]);
+    save_step_check_label(&mut h, "X position");
+}
+
+fn save_step_check_label(h: &mut Harness, label: &str) {
+    let before = h.target(label).value;
+    h.fixture.frame(vec![wheel_lines(1.0)]).idle(1);
+    assert_eq!(before, "130");
+}
