@@ -572,7 +572,14 @@ fn an_install_compares_the_files_of_the_folder_it_holds() {
                 }
             }
         }));
-        assert_eq!(refusal(f.store.install_own_family(APP, &[&regular])), OwnFontError::InTheWay(folder), "damaged: {damaged}");
+        let moves = AtomicUsize::new(0);
+        let count = |_: &Path, _: &Path| {
+            moves.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        };
+        assert_eq!(refusal(f.store.install_own_with(APP, &[&regular], &count)), OwnFontError::InTheWay(folder), "damaged: {damaged}");
+        // The damaged file is repaired, which a look at the linked folder's good file would not start.
+        assert_eq!(moves.load(Ordering::Relaxed), usize::from(damaged), "damaged: {damaged}");
         assert_eq!(std::fs::read(moved.join(&name)).unwrap(), before);
         assert_eq!(entries(&elsewhere), std::slice::from_ref(&name));
         assert_eq!(std::fs::read(elsewhere.join(&name)).unwrap(), regular);
